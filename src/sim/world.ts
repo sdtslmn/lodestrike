@@ -1,0 +1,350 @@
+import { MAX_SUPPLY, START_ORE, START_WORKERS, SUB } from '../config';
+import { BUILDINGS, UNITS, isBuildingType, isUnitType } from './defs';
+import { generateMap } from './map';
+import { dist2, rectDist } from './math';
+import { Pathfinder } from './pathfinding';
+import { rngNext } from './rng';
+import { SpatialGrid } from './spatial';
+import type { BuildingType, Entity, EntityType, GameState, Kind, PlayerState, UnitType } from './types';
+import { NEUTRAL } from './types';
+import { updateFog } from './fog';
+
+export function kindOf(type: EntityType): Kind {
+  if (type === 'ore') return 'resource';
+  return isUnitType(type) ? 'unit' : 'building';
+}
+
+function blankEntity(id: number, type: EntityType, owner: number, x: number, y: number): Entity {
+  return {
+    id, type, kind: kindOf(type), owner, x, y, px: x, py: y, r: 0, hp: 1, maxHp: 1, dead: false,
+    order: null, queue: [], path: [], pathIdx: 0, pathExact: false, goalX: x, goalY: y,
+    needPath: false, moving: false, arrived: false, chasing: false, bestDist: 0, stuck: 0, repaths: 0,
+    target: 0, cooldown: 0, homeX: x, homeY: y, phase: 0, timer: 0, carrying: 0, resId: 0, pushX: 0, pushY: 0,
+    tx: 0, ty: 0, w: 0, h: 0, built: true, progress: 0, hpAcc: 0, prod: [], prodTime: 0,
+    hasRally: false, rallyX: 0, rallyY: 0, rallyId: 0, amount: 0, maxAmount: 0, miner: 0, lastHit: -9999,
+  };
+}
+
+export function addUnit(state: GameState, type: UnitType, owner: number, x: number, y: number): Entity {
+  const def = UNITS[type];
+  const e = blankEntity(state.nextId++, type, owner, x, y);
+  e.r = def.radius;
+  e.hp = e.maxHp = def.hp;
+  state.entities.set(e.id, e);
+  return e;
+}
+
+function setOcc(state: GameState, e: Entity, value: number): void {
+  const w = state.map.w;
+  for (let y = e.ty; y < e.ty + e.h; y++) {
+    for (let x = e.tx; x < e.tx + e.w; x++) state.occ[y * w + x] = value;
+  }
+}
+
+export function addBuilding(state: GameState, type: BuildingType, owner: number, tx: number, ty: number, built: boolean): Entity {
+  const def = BUILDINGS[type];
+  const e = blankEntity(state.nextId++, type, owner, (tx + def.w / 2) * SUB, (ty + def.h / 2) * SUB);
+  e.tx = tx;
+  e.ty = ty;
+  e.w = def.w;
+  e.h = def.h;
+  e.r = (Math.max(def.w, def.h) * SUB) / 2;
+  e.maxHp = def.hp;
+  e.built = built;
+  e.hp = built ? def.hp : Math.max(1, Math.floor(def.hp / 10));
+  e.progress = built ? def.time : 0;
+  state.entities.set(e.id, e);
+  setOcc(state, e, e.id);
+  return e;
+}
+
+export function addResource(state: GameState, tx: number, ty: number, amount: number): Entity {
+  const e = blankEntity(state.nextId++, 'ore', NEUTRAL, tx * SUB + SUB / 2, ty * SUB + SUB / 2);
+  e.tx = tx;
+  e.ty = ty;
+  e.w = 1;
+  e.h = 1;
+  e.r = SUB / 2;
+  e.amount = e.maxAmount = amount;
+  e.hp = e.maxHp = 1;
+  state.entities.set(e.id, e);
+  setOcc(state, e, e.id);
+  return e;
+}
+
+export function removeEntity(state: GameState, e: Entity): void {
+  if (e.kind !== 'unit') setOcc(state, e, 0);
+  state.entities.delete(e.id);
+}
+
+export function tileAt(v: number): number {
+  return Math.floor(v / SUB);
+}
+
+export function passableTile(state: GameState, tx: number, ty: number): boolean {
+  const { w, h } = state.map;
+  if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
+  const i = ty * w + tx;
+  return state.map.walk[i] === 1 && state.occ[i] === 0;
+}
+
+export function passableAt(state: GameState, x: number, y: number): boolean {
+  return passableTile(state, tileAt(x), tileAt(y));
+}
+
+/** Nearest passable tile to (tx,ty) within maxR rings, or null. */
+export function nearestPassable(state: GameState, tx: number, ty: number, maxR: number): { tx: number; ty: number } | null {
+  for (let r = 0; r <= maxR; r++) {
+    let best: { tx: number; ty: number } | null = null;
+    let bestD = Infinity;
+    for (let y = ty - r; y <= ty + r; y++) {
+      for (let x = tx - r; x <= tx + r; x++) {
+        if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r) continue;
+        if (!passableTile(state, x, y)) continue;
+        const d = (x - tx) * (x - tx) + (y - ty) * (y - ty);
+        if (d < bestD) {
+          bestD = d;
+          best = { tx: x, ty: y };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+/** Passable tile center next to a rect footprint, closest to (fx,fy). */
+export function approachRect(state: GameState, tx: number, ty: number, w: number, h: number, fx: number, fy: number): { x: number; y: number } {
+  for (let ring = 1; ring <= 3; ring++) {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (let y = ty - ring; y < ty + h + ring; y++) {
+      for (let x = tx - ring; x < tx + w + ring; x++) {
+        const inside = x >= tx - ring + 1 && x < tx + w + ring - 1 && y >= ty - ring + 1 && y < ty + h + ring - 1;
+        if (inside) continue;
+        if (!passableTile(state, x, y)) continue;
+        const cx = x * SUB + SUB / 2;
+        const cy = y * SUB + SUB / 2;
+        // Diagonal corner tiles are a last resort: they sit just outside interaction range.
+        const corner = (x < tx || x >= tx + w) && (y < ty || y >= ty + h);
+        const d = dist2(cx, cy, fx, fy) + (corner ? 64 * SUB * SUB : 0);
+        if (d < bestD) {
+          bestD = d;
+          best = { x: cx, y: cy };
+        }
+      }
+    }
+    if (best) return best;
+  }
+  return { x: (tx + w / 2) * SUB, y: (ty + h / 2) * SUB };
+}
+
+export function approachPoint(state: GameState, target: Entity, fx: number, fy: number): { x: number; y: number } {
+  if (target.kind === 'unit') return { x: target.x, y: target.y };
+  return approachRect(state, target.tx, target.ty, target.w, target.h, fx, fy);
+}
+
+/** A spawn point next to a building, closest to (towardX, towardY). */
+export function spawnPoint(state: GameState, b: Entity, towardX: number, towardY: number): { x: number; y: number } {
+  return approachRect(state, b.tx, b.ty, b.w, b.h, towardX, towardY);
+}
+
+export function isFriendly(a: Entity, b: Entity): boolean {
+  return a.owner === b.owner;
+}
+
+export function entityVisibleTo(state: GameState, player: number, e: Entity): boolean {
+  if (e.owner === player) return true;
+  const vis = state.fog[player]!.visible;
+  const w = state.map.w;
+  if (e.kind === 'unit') {
+    const tx = tileAt(e.x);
+    const ty = tileAt(e.y);
+    return vis[ty * w + tx] === 1;
+  }
+  for (let y = e.ty; y < e.ty + e.h; y++) {
+    for (let x = e.tx; x < e.tx + e.w; x++) if (vis[y * w + x] === 1) return true;
+  }
+  return false;
+}
+
+export function entityExploredBy(state: GameState, player: number, e: Entity): boolean {
+  const ex = state.fog[player]!.explored;
+  const w = state.map.w;
+  for (let y = e.ty; y < e.ty + Math.max(1, e.h); y++) {
+    for (let x = e.tx; x < e.tx + Math.max(1, e.w); x++) if (ex[y * w + x] === 1) return true;
+  }
+  return false;
+}
+
+export interface PlaceCheck {
+  ok: boolean;
+  reason: string;
+}
+
+/**
+ * Whether a building fits at (tx,ty). Own units on the footprint are allowed
+ * (they get pushed out when it is placed); enemy units block placement.
+ */
+export function canPlace(state: GameState, player: number, type: BuildingType, tx: number, ty: number): PlaceCheck {
+  const def = BUILDINGS[type];
+  const { w, h } = state.map;
+  if (tx < 0 || ty < 0 || tx + def.w > w || ty + def.h > h) return { ok: false, reason: 'Out of bounds' };
+  for (let y = ty; y < ty + def.h; y++) {
+    for (let x = tx; x < tx + def.w; x++) {
+      const i = y * w + x;
+      if (state.map.walk[i] !== 1) return { ok: false, reason: 'Invalid terrain' };
+      if (state.occ[i] !== 0) return { ok: false, reason: 'Location blocked' };
+    }
+  }
+  const x0 = tx * SUB, y0 = ty * SUB, x1 = (tx + def.w) * SUB, y1 = (ty + def.h) * SUB;
+  for (const e of state.entities.values()) {
+    if (e.dead) continue;
+    if (e.kind === 'unit' && e.owner !== player && e.x > x0 - e.r && e.x < x1 + e.r && e.y > y0 - e.r && e.y < y1 + e.r) {
+      return { ok: false, reason: 'Enemy units in the way' };
+    }
+    if (type === 'core' && e.kind === 'resource') {
+      const cheb = Math.max(tx - (e.tx + 1), e.tx - (tx + def.w), ty - (e.ty + 1), e.ty - (ty + def.h), -1) + 1;
+      if (cheb < 3) return { ok: false, reason: 'Too close to ore' };
+    }
+  }
+  return { ok: true, reason: '' };
+}
+
+export function nearestDropoff(state: GameState, owner: number, x: number, y: number): Entity | null {
+  let best: Entity | null = null;
+  let bestD = Infinity;
+  for (const e of state.entities.values()) {
+    if (e.dead || e.owner !== owner || e.kind !== 'building' || !e.built) continue;
+    if (!BUILDINGS[e.type as BuildingType].dropoff) continue;
+    const d = rectDist(e, x, y);
+    if (d < bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+/** Nearest resource within radius (sub-units). Prefers deposits nobody is mining when preferFree. */
+export function findResourceNear(state: GameState, x: number, y: number, radius: number, preferFree: boolean, excludeId = 0): Entity | null {
+  let best: Entity | null = null;
+  let bestScore = Infinity;
+  const r2 = radius * radius;
+  for (const e of state.entities.values()) {
+    if (e.dead || e.kind !== 'resource' || e.id === excludeId) continue;
+    const d = dist2(e.x, e.y, x, y);
+    if (d > r2) continue;
+    const busy = preferFree && e.miner !== 0 && isMinerActive(state, e) ? 1 : 0;
+    const score = busy * 1e12 + d;
+    if (score < bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+  return best;
+}
+
+export function isMinerActive(state: GameState, res: Entity): boolean {
+  if (res.miner === 0) return false;
+  const m = state.entities.get(res.miner);
+  return !!m && !m.dead && m.order?.k === 'gather' && m.phase === 1 && m.resId === res.id;
+}
+
+export function computeSupply(state: GameState, player: number): { used: number; cap: number } {
+  let used = 0;
+  let cap = 0;
+  for (const e of state.entities.values()) {
+    if (e.dead || e.owner !== player) continue;
+    if (e.kind === 'unit') used += UNITS[e.type as UnitType].supply;
+    else if (e.kind === 'building') {
+      for (const u of e.prod) used += UNITS[u].supply;
+      if (e.built && isBuildingType(e.type)) cap += BUILDINGS[e.type].supply;
+    }
+  }
+  return { used, cap: Math.min(MAX_SUPPLY, cap) };
+}
+
+export function pushMessage(state: GameState, player: number, text: string): void {
+  state.events.push({ k: 'msg', player, text });
+}
+
+function newPlayer(id: number): PlayerState {
+  return {
+    id, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
+    stats: { oreMined: 0, oreSpent: 0, unitsTrained: 0, unitsLost: 0, buildingsBuilt: 0, buildingsLost: 0, kills: 0 },
+  };
+}
+
+export interface GameOptions {
+  seed: number;
+}
+
+export function createGame(opts: GameOptions): GameState {
+  const gen = generateMap(opts.seed);
+  const { w, h } = gen.map;
+  const state: GameState = {
+    tick: 0,
+    seed: opts.seed,
+    rng: opts.seed | 0,
+    map: gen.map,
+    entities: new Map(),
+    nextId: 1,
+    players: [newPlayer(0), newPlayer(1)],
+    fog: [0, 1].map(() => ({ visible: new Uint8Array(w * h), explored: new Uint8Array(w * h) })),
+    occ: new Int32Array(w * h),
+    expansions: gen.expansions,
+    events: [],
+    winner: -1,
+    pathBudget: 0,
+    hits: [],
+    pf: new Pathfinder(w, h),
+    spatial: new SpatialGrid(w, h),
+  };
+
+  for (const o of gen.ore) addResource(state, o.tx, o.ty, o.amount);
+
+  // Randomly decide which corner each player starts in.
+  const swap = (rngNext(state) & 1) === 1;
+  for (let p = 0; p < 2; p++) {
+    const start = gen.starts[swap ? 1 - p : p]!;
+    const core = addBuilding(state, 'core', p, start.tx, start.ty, true);
+    state.players[p]!.startX = core.x;
+    state.players[p]!.startY = core.y;
+    // Workers spawn on the side facing the ore.
+    let ox = 0;
+    let oy = 0;
+    let n = 0;
+    for (const e of state.entities.values()) {
+      if (e.kind === 'resource' && dist2(e.x, e.y, core.x, core.y) < (10 * SUB) ** 2) {
+        ox += e.x;
+        oy += e.y;
+        n++;
+      }
+    }
+    const tx = n ? Math.trunc(ox / n) : core.x;
+    const ty = n ? Math.trunc(oy / n) : core.y + 4 * SUB;
+    const patches = [...state.entities.values()]
+      .filter((e) => e.kind === 'resource' && dist2(e.x, e.y, core.x, core.y) < (10 * SUB) ** 2)
+      .sort((a, b) => dist2(a.x, a.y, core.x, core.y) - dist2(b.x, b.y, core.x, core.y) || a.id - b.id);
+    for (let i = 0; i < START_WORKERS; i++) {
+      const p0 = spawnPoint(state, core, tx, ty);
+      const u = addUnit(state, 'harvester', p, p0.x + ((i % 3) - 1) * 70, p0.y + (Math.floor(i / 3) - 0.5) * 140);
+      u.homeX = u.x;
+      u.homeY = u.y;
+      // Starting harvesters go straight to work, one per deposit.
+      const res = patches[i % Math.max(1, patches.length)];
+      if (res) {
+        u.order = { k: 'gather', target: res.id };
+        u.resId = res.id;
+      }
+    }
+  }
+  for (let p = 0; p < 2; p++) {
+    const s = computeSupply(state, p);
+    state.players[p]!.supplyUsed = s.used;
+    state.players[p]!.supplyCap = s.cap;
+  }
+  updateFog(state);
+  return state;
+}

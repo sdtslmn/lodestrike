@@ -1,0 +1,23 @@
+{
+  "name": "lodestrike",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lodestrike: a real-time strategy game for the browser, written in TypeScript",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

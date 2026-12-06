@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Lodestrike: a real-time strategy game that runs in the browser." />
+    <title>Lodestrike</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpolygon points='20,3 30,15 27,36 13,36 10,15' fill='%234fe3ff' stroke='%230d3b47' stroke-width='2'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="stage"></div>
+
+    <div id="topbar" class="hud">
+      <div class="res" title="Ore"><i class="ore-ico"></i><span id="ore">0</span></div>
+      <div class="res" id="supply-box" title="Supply (used / available)"><i class="sup-ico"></i><span id="supply">0/0</span></div>
+      <div class="res clock" title="Game time"><span id="clock">0:00</span></div>
+      <button id="menu-btn" title="Menu (P)" onclick="window.dispatchEvent(new KeyboardEvent('keydown',{key:'F10'}))">Menu</button>
+    </div>
+
+    <div id="debug" class="hud"></div>
+    <div id="messages" class="hud"></div>
+
+    <div id="bottom" class="hud">
+      <div id="minimap-wrap" class="panel"><canvas id="minimap" width="184" height="184"></canvas></div>
+      <div id="selpanel" class="panel"></div>
+      <div id="cmdwrap" class="panel">
+        <div id="tooltip"></div>
+        <div id="cmdcard"></div>
+      </div>
+    </div>
+
+    <div id="menu" class="overlay">
+      <div class="card">
+        <h1>LODESTRIKE</h1>
+        <p class="tag">Mine the ore. Build the army. Break their base.</p>
+        <div class="opt">
+          <label>Opponent</label>
+          <div class="seg">
+            <button data-diff="easy">Easy</button><button data-diff="normal" class="on">Normal</button><button data-diff="hard">Hard</button>
+          </div>
+        </div>
+        <div class="opt">
+          <label>Game speed</label>
+          <div class="seg">
+            <button data-speed="1" class="on">Normal</button><button data-speed="1.4">Faster</button>
+          </div>
+        </div>
+        <div class="opt">
+          <label for="seed">Map seed</label>
+          <div class="seedrow"><input id="seed" type="number" min="0" /><button id="reseed" title="Random seed">Random</button></div>
+        </div>
+        <button id="start" class="primary">Start game</button>
+        <details>
+          <summary>How to play</summary>
+          <p class="howto">You start with a Command Core and six Harvesters. Harvesters mine ore automatically.
+            Train more Harvesters, build Habitats for supply, then a Garrison to train Troopers, Wardens and Lancers.
+            Destroy every enemy structure to win. Turrets need a Garrison first.</p>
+          <div id="controls-main"></div>
+        </details>
+        <div class="foot"><span id="version"></span> · <a href="https://github.com/sdtslmn/lodestrike" target="_blank" rel="noopener">GitHub</a></div>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay hidden">
+      <div class="card">
+        <h2>Paused</h2>
+        <button id="resume" class="primary">Resume</button>
+        <button id="restart">Restart match</button>
+        <button id="quit">Quit to menu</button>
+        <details><summary>Controls</summary><div id="controls-pause"></div></details>
+      </div>
+    </div>
+
+    <div id="end" class="overlay hidden">
+      <div class="card">
+        <h2 id="end-title">Victory</h2>
+        <div id="end-stats"></div>
+        <button id="again" class="primary">Play again (new map)</button>
+        <button id="tomenu">Main menu</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
