@@ -22,6 +22,23 @@ export class Camera {
     return (this.viewH - this.bottomInset - this.topInset) / this.zoom;
   }
 
+  /** World point the camera is meant to look at, kept unclamped so resizes do not drift. */
+  private focusX = 0;
+  private focusY = 0;
+
+  /** Resize the viewport and look at the same focus point again. */
+  resize(w: number, h: number): void {
+    if (w === this.viewW && h === this.viewH) return;
+    this.viewW = w;
+    this.viewH = h;
+    this.centerOn(this.focusX, this.focusY);
+  }
+
+  private remember(): void {
+    this.focusX = this.x + this.visibleW / 2;
+    this.focusY = this.y + this.visibleH / 2 + this.topInset / this.zoom;
+  }
+
   clamp(): void {
     const vw = this.visibleW;
     const vh = this.visibleH;
@@ -41,6 +58,8 @@ export class Camera {
   }
 
   centerOn(wx: number, wy: number): void {
+    this.focusX = wx;
+    this.focusY = wy;
     this.x = wx - this.visibleW / 2;
     this.y = wy - this.visibleH / 2 - this.topInset / this.zoom;
     this.clamp();
@@ -52,11 +71,13 @@ export class Camera {
     this.x = wx - sx / this.zoom;
     this.y = wy - sy / this.zoom;
     this.clamp();
+    this.remember();
   }
 
   pan(dx: number, dy: number): void {
     this.x += dx / this.zoom;
     this.y += dy / this.zoom;
     this.clamp();
+    this.remember();
   }
 }

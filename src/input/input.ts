@@ -21,6 +21,9 @@ export class Input {
   private dragStart: { x: number; y: number } | null = null;
   private panDrag: { x: number; y: number } | null = null;
   private mouseIn = false;
+  /** Last pointer position in canvas pixels, tracked even between matches (-1 until known). */
+  private px = -1;
+  private py = -1;
   private lastClick = { id: 0, t: 0 };
   private lastGroupKey = { k: -1, t: 0 };
   private coreCycle = 0;
@@ -45,6 +48,16 @@ export class Input {
     window.addEventListener('keyup', (e) => this.keys.delete(e.key));
   }
 
+  attach(game: Game): void {
+    this.game = game;
+    this.dragStart = null;
+    this.panDrag = null;
+    if (this.px >= 0) {
+      game.view.mouseX = this.px;
+      game.view.mouseY = this.py;
+    }
+  }
+
   /** Per-frame camera scrolling from keys and screen edges. */
   update(dtMs: number): void {
     const g = this.game;
@@ -56,8 +69,9 @@ export class Input {
     if (this.keys.has('ArrowRight')) dx += KEY_SPEED * dt;
     if (this.keys.has('ArrowUp')) dy -= KEY_SPEED * dt;
     if (this.keys.has('ArrowDown')) dy += KEY_SPEED * dt;
-    if (this.mouseIn && !this.panDrag && !this.dragStart) {
-      const { mouseX: mx, mouseY: my } = g.view;
+    if (this.mouseIn && this.px >= 0 && !this.panDrag && !this.dragStart) {
+      const mx = this.px;
+      const my = this.py;
       const w = window.innerWidth;
       const h = window.innerHeight;
       if (mx <= EDGE) dx -= EDGE_SPEED * dt;
@@ -191,10 +205,12 @@ export class Input {
   }
 
   private onMove(e: MouseEvent): void {
+    const [mx, my] = this.local(e);
+    this.px = mx;
+    this.py = my;
+    this.mouseIn = true;
     const g = this.game;
     if (!g) return;
-    this.mouseIn = true;
-    const [mx, my] = this.local(e);
     if (this.panDrag) {
       g.camera.pan(this.panDrag.x - mx, this.panDrag.y - my);
       this.panDrag = { x: mx, y: my };

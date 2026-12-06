@@ -46,7 +46,7 @@ async function boot(): Promise<void> {
     game.camera.topInset = TOP_HEIGHT;
     const me = game.state.players[0]!;
     game.camera.centerOn((me.startX / SUB) * TILE_PX, (me.startY / SUB) * TILE_PX + 2 * TILE_PX);
-    input.game = game;
+    input.attach(game);
     hud.bind(game);
     minimap.bind(game);
     menus.show(null);
@@ -84,18 +84,13 @@ async function boot(): Promise<void> {
     return true;
   };
 
-  window.addEventListener('resize', () => {
-    if (!game) return;
-    game.camera.viewW = window.innerWidth;
-    game.camera.viewH = window.innerHeight;
-    game.camera.clamp();
-  });
 
   renderer.app.ticker.add((ticker) => {
     const now = performance.now();
     if (!game) return;
-    game.camera.viewW = renderer.canvas.clientWidth;
-    game.camera.viewH = renderer.canvas.clientHeight;
+    const cw = renderer.canvas.clientWidth;
+    const ch = renderer.canvas.clientHeight;
+    if (cw > 0 && ch > 0) game.camera.resize(cw, ch);
     input.update(ticker.deltaMS);
     game.frame(ticker.deltaMS, now);
     hud.update(now);
