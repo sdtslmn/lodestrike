@@ -70,6 +70,7 @@ async function boot(): Promise<void> {
     menus.show('main');
   };
   input.onPause = () => game && setPaused(!game.paused);
+  document.getElementById('menu-btn')!.addEventListener('click', () => game && setPaused(true));
   input.onMarker = (wx, wy, color) => renderer.addMarker(wx, wy, color, performance.now());
   input.onMessage = (t) => hud.message(t);
 
