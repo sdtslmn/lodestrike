@@ -2,7 +2,7 @@
 
 A real-time strategy game that runs in the browser, written in TypeScript.
 
-Mine ore, build a base, train an army and break the enemy's base. Version 0.1 is a single-player skirmish against a computer opponent on generated maps.
+Mine ore, build a base, train an army and break the enemy's base. Play against bots, against other people online, or both: up to four players per match in 1v1, 2v2 or free-for-all.
 
 ![Lodestrike screenshot](docs/screenshot.png)
 
@@ -17,9 +17,23 @@ Then open the address Vite prints (usually http://localhost:5173).
 
 Once the repository is public, every push to `main` also deploys the game to GitHub Pages at https://sdtslmn.github.io/lodestrike/.
 
+## Bots and rivals
+
+Every match has four slots. Each slot can be you, a bot (Easy, Normal or Hard), an open seat for another player, or closed. Put players on teams for 2v2 or 3v1, or leave everyone on their own team for a free-for-all. Teammates share vision.
+
+**Play vs bots** sets up a match on your own computer.
+
+**Online:** one player chooses **Host online game** and gets a 5-letter room code. Rivals type the code next to **Join**. The host fills the other slots with bots or leaves them open, picks teams and starts. Use Enter to chat during the match.
+
+- Connections are peer to peer (WebRTC). The free PeerJS cloud service is used only to introduce players to each other.
+- If a player disconnects, a bot takes over their side and the match carries on.
+- Everyone needs to open the same build of the game, so share the GitHub Pages link (or a local network address, see below).
+- A few very strict corporate or mobile networks block peer-to-peer traffic. If players cannot connect, try another network.
+- To use your own signaling server instead of the PeerJS cloud: run `npm run peer` (or any PeerJS server) and open the game with `?peer=host:port`.
+
 ## How to play
 
-You start with a Command Core and six Harvesters that go straight to work on the nearest ore. Keep training Harvesters, build Habitats to raise your supply cap, then build a Garrison and train an army. Destroy every enemy structure to win. You lose when you have no structures left.
+You start with a Command Core and six Harvesters that go straight to work on the nearest ore. Keep training Harvesters, build Habitats to raise your supply cap, then build a Garrison and train an army. A player with no structures left is out. The last team standing wins.
 
 ### Controls
 
@@ -37,7 +51,8 @@ You start with a Command Core and six Harvesters that go straight to work on the
 | F1 / F2 | Next idle Harvester / select the whole army |
 | Space / Backspace | Jump to the last alert / cycle Command Cores |
 | Arrow keys, screen edge, middle-drag | Scroll the map. Mouse wheel zooms |
-| Esc / P | Cancel or deselect / pause menu |
+| Enter (online) | Chat with everyone |
+| Esc / P | Cancel or deselect / pause menu (online matches keep running) |
 | F3 / F4 | Debug overlay / tile grid |
 
 ### Units
@@ -58,12 +73,15 @@ You start with a Command Core and six Harvesters that go straight to work on the
 | Garrison | 150 | Trains Troopers, Wardens and Lancers |
 | Turret | 100 | Static defense, range 7. Needs a Garrison |
 
-The computer opponent comes in three levels. Easy builds slowly and attacks late. Normal expands and sends waves from about four minutes in. Hard macros harder, builds three Garrisons and attacks early.
+Bots come in three levels. Easy builds slowly and attacks late. Normal expands and sends waves from about four minutes in. Hard macros harder, builds three Garrisons and attacks early. Bots go after the nearest enemy and help defend allied bases.
 
 ## Development
 
+To play online with someone on your local network without GitHub Pages, run `npm run dev -- --host` and have them open the network address Vite prints.
+
 ```bash
 npm run dev        # dev server with hot reload
+npm run peer       # local PeerJS signaling server on port 9000 (open the game with ?peer=127.0.0.1:9000)
 npm test           # unit and simulation tests (Vitest)
 npm run typecheck  # tsc --noEmit
 npm run build      # production build into dist/
@@ -75,7 +93,9 @@ npm run preview    # serve the production build
 ```
 src/
   sim/       Deterministic game simulation. No DOM, no rendering.
-  ai/        Computer opponent. Plays through the same Command interface as the player.
+  ai/        Bots. They play through the same Command interface as human players.
+  net/       Online sessions: room codes, lobby sync and lockstep relay over PeerJS.
+  match.ts   Headless match core: lockstep input buffer, bots, takeovers. Shared by the game and tests.
   render/    PixiJS (WebGL) renderer: terrain, units, fog, effects.
   input/     Mouse and keyboard handling. Turns input into Commands.
   ui/        HTML HUD, minimap and menus.
@@ -87,7 +107,7 @@ tests/       Vitest suites, including full AI-vs-AI matches.
 
 - The simulation runs at a fixed 20 ticks per second, separate from rendering. The renderer interpolates between ticks.
 - Positions are integers in sub-tile units (256 per tile). Simulation code uses only integer-safe arithmetic, a seeded RNG and no trigonometry, so the same seed and the same command stream always produce the same game on every machine.
-- All changes to the game go through `Command` objects. That makes replays and lockstep multiplayer possible later without rewriting the core.
+- All changes to the game go through `Command` objects. Online, every player runs the full simulation and only commands travel over the network (deterministic lockstep). Commands are scheduled four ticks ahead to hide latency, the host relays them, and state hashes are compared every five seconds to catch desyncs.
 - Damage is resolved simultaneously at the end of each tick, so update order never decides a fight.
 - Pathfinding is grid A* with an octile heuristic and line-of-sight path smoothing. Groups keep their formation, and units push each other apart with soft collisions.
 
@@ -97,7 +117,7 @@ tests/       Vitest suites, including full AI-vs-AI matches.
 - Upgrades and a small tech tree
 - Sound effects
 - Replays (the deterministic sim already supports this)
-- Online 1v1 over WebRTC using deterministic lockstep
+- Rejoin after a disconnect, and host migration
 - Map editor
 
 ## License

@@ -118,18 +118,16 @@ export class LobbyUI {
   private preset(name: string): void {
     this.edit((s) => {
       const others = s.slots.map((sl, i) => ({ sl, i })).filter(({ i }) => i !== this.you);
-      const humans = others.filter(({ sl }) => sl.kind === 'human');
       const want = name === '1v1' ? 2 : name === 'ffa3' ? 3 : 4;
-      let filled = 1;
+      // Players who already joined keep their seats.
+      let filled = 1 + others.filter(({ sl }) => sl.kind === 'human').length;
       for (const { sl } of others) {
-        if (sl.kind === 'human') {
-          filled++;
-          continue;
-        }
+        if (sl.kind === 'human') continue;
         if (filled < want) {
-          sl.kind = 'bot';
+          // Online, leave seats open for rivals (switch them to bots if nobody comes). Offline, use bots.
+          sl.kind = this.mode === 'host' ? 'open' : 'bot';
           filled++;
-        } else sl.kind = this.mode === 'host' && humans.length === 0 && filled === 1 ? 'open' : 'closed';
+        } else sl.kind = 'closed';
       }
       // Teams: 2v2 pairs blue+green against red+yellow, otherwise everyone on their own team.
       const occupied = s.slots.map((sl, i) => ({ sl, i })).filter(({ sl }) => sl.kind === 'human' || sl.kind === 'bot');

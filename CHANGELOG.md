@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 (2026-12-06)
+
+Bots and rivals.
+
+- Matches for up to four players, any mix of humans and bots: 1v1, 2v2, free-for-all
+- Lobby with four slots (you, open, closed, bot Easy/Normal/Hard), teams, quick setups, map seed and speed
+- Online play with 5-letter room codes, peer to peer over WebRTC (PeerJS for signaling)
+- Deterministic lockstep networking with input delay, host relay and desync detection
+- A bot takes over when a player disconnects; heartbeats detect dropped connections
+- Lobby chat and in-game chat (Enter)
+- Teams share vision; allied units and structures are marked
+- Players are eliminated when they lose all structures; the last team standing wins
+- Eliminated players can keep watching with the whole map revealed
+- Four-way mirrored maps: 96x96 for two players, 128x128 for three or four, with a base in every corner
+- Bots now handle several enemies, scout enemy starts and help defend allies
+- Player roster, "waiting for player" notice, end screen with stats for every player
+- Online matches keep running when a player switches browser tabs
+
 ## 0.1.0 (2026-12-06)
 
 First playable version.
