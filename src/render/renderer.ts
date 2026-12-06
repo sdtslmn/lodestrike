@@ -58,6 +58,9 @@ export class Renderer {
   private effects: Fx[] = [];
   private lastFogTick = -1;
   private player = 0;
+  private colors: number[] = PLAYER_COLORS;
+  /** Show everything (used when an eliminated player keeps watching). */
+  revealAll = false;
 
   async init(parent: HTMLElement): Promise<void> {
     this.app = new Application();
@@ -81,8 +84,10 @@ export class Renderer {
   }
 
   /** Prepare for a new match. */
-  setup(state: GameState, player: number): void {
+  setup(state: GameState, player: number, colors: number[] = PLAYER_COLORS): void {
     this.player = player;
+    this.colors = colors;
+    this.revealAll = false;
     for (const v of this.views.values()) v.root.destroy({ children: true });
     this.views.clear();
     this.effects = [];
@@ -127,7 +132,7 @@ export class Renderer {
   onEvents(state: GameState, events: readonly GameEvent[], now: number): void {
     const vis = state.fog[this.player]!.visible;
     const w = state.map.w;
-    const seen = (x: number, y: number): boolean => vis[Math.floor(y / SUB) * w + Math.floor(x / SUB)] === 1;
+    const seen = (x: number, y: number): boolean => this.revealAll || vis[Math.floor(y / SUB) * w + Math.floor(x / SUB)] === 1;
     for (const ev of events) {
       if (ev.k === 'shot') {
         if (!seen(ev.x1, ev.y1) && !seen(ev.x2, ev.y2)) continue;
@@ -141,7 +146,7 @@ export class Renderer {
         const big = ev.kind === 'building';
         this.effects.push({
           k: big ? 'bigdeath' : 'death', x1: px(ev.x), y1: px(ev.y), x2: 0, y2: 0, t0: now,
-          dur: big ? 900 : 520, color: ev.owner >= 0 ? PLAYER_COLORS[ev.owner]! : 0xffffff, size: px(ev.size),
+          dur: big ? 900 : 520, color: this.colorOf(ev.owner), size: px(ev.size),
         });
       }
     }
@@ -160,6 +165,7 @@ export class Renderer {
       this.updateFog(state);
       this.lastFogTick = state.tick;
     }
+    if (this.fogSprite) this.fogSprite.visible = !this.revealAll;
 
     const selected = new Set(view.selection);
     const vx0 = cam.x - 80;
@@ -174,7 +180,8 @@ export class Renderer {
     for (const e of state.entities.values()) {
       if (e.dead) continue;
       live.add(e.id);
-      const visible = e.owner === this.player || (e.kind === 'resource' ? entityExploredBy(state, this.player, e) : entityVisibleTo(state, this.player, e));
+      const visible = this.revealAll || e.owner === this.player ||
+        (e.kind === 'resource' ? entityExploredBy(state, this.player, e) : entityVisibleTo(state, this.player, e));
       let v = this.views.get(e.id);
       if (!visible) {
         // Enemy buildings stay on screen as remembered ghosts once seen.
@@ -195,7 +202,7 @@ export class Renderer {
       if (!onScreen) continue;
 
       const isSel = selected.has(e.id);
-      if (isSel || e.id === view.hover) this.drawSelection(e, x, y, isSel ? 1 : 0.45);
+      if (isSel || e.id === view.hover) this.drawSelection(state, e, x, y, isSel ? 1 : 0.45);
       const recentlyHit = state.tick - e.lastHit < 100;
       if (e.kind !== 'resource' && (isSel || e.id === view.hover || recentlyHit || (e.kind === 'building' && !e.built))) {
         this.drawBars(e, x, y);
@@ -206,7 +213,7 @@ export class Renderer {
     const vis = state.fog[this.player]!.visible;
     for (const [id, v] of this.views) {
       if (live.has(id)) continue;
-      if (v.ghost) {
+      if (v.ghost && !this.revealAll) {
         let anyVisible = false;
         for (let y = v.ghost.ty; y < v.ghost.ty + v.ghost.h && !anyVisible; y++) {
           for (let x = v.ghost.tx; x < v.ghost.tx + v.ghost.w; x++) if (vis[y * state.map.w + x]) anyVisible = true;
@@ -230,7 +237,7 @@ export class Renderer {
     const root = new Container();
     const body = new Graphics();
     root.addChild(body);
-    const color = e.owner >= 0 ? PLAYER_COLORS[e.owner]! : 0xffffff;
+    const color = this.colorOf(e.owner);
     let extra: Graphics | null = null;
     let cargo: Graphics | null = null;
     if (e.kind === 'unit') {
@@ -261,7 +268,7 @@ export class Renderer {
     const x = px(e.px + (e.x - e.px) * alpha);
     const y = px(e.py + (e.y - e.py) * alpha);
     v.root.position.set(x, y);
-    const color = e.owner >= 0 ? PLAYER_COLORS[e.owner]! : 0xffffff;
+    const color = this.colorOf(e.owner);
     if (e.kind === 'unit') {
       const t = e.target ? state.entities.get(e.target) : undefined;
       if (t && !t.dead && !e.moving) v.facing = Math.atan2(t.y - e.y, t.x - e.x);
@@ -286,8 +293,14 @@ export class Renderer {
     }
   }
 
-  private drawSelection(e: Entity, x: number, y: number, a: number): void {
-    const color = e.owner === this.player ? 0x4dff88 : e.owner < 0 ? 0xffe066 : 0xff5050;
+  private colorOf(owner: number): number {
+    return owner >= 0 ? (this.colors[owner] ?? 0xffffff) : 0xffffff;
+  }
+
+  private drawSelection(state: GameState, e: Entity, x: number, y: number, a: number): void {
+    const myTeam = state.players[this.player]?.team;
+    const color = e.owner === this.player ? 0x4dff88 : e.owner < 0 ? 0xffe066
+      : state.players[e.owner]?.team === myTeam ? 0x7fd4ff : 0xff5050;
     if (e.kind === 'unit') {
       this.ground.ellipse(x, y + 2, px(e.r) + 4, px(e.r) * 0.8 + 3).stroke({ width: 1.6, color, alpha: a });
     } else {

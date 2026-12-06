@@ -42,6 +42,20 @@ export function updateFog(state: GameState): void {
       vis[y * w + x] = 1;
     }
   }
+  // Allies share vision: merge each team's sight into every member's layer.
+  const n = state.players.length;
+  for (let a = 0; a < n; a++) {
+    for (let b = a + 1; b < n; b++) {
+      if (state.players[a]!.team !== state.players[b]!.team) continue;
+      const va = state.fog[a]!.visible;
+      const vb = state.fog[b]!.visible;
+      for (let i = 0; i < va.length; i++) {
+        const v = va[i]! | vb[i]!;
+        va[i] = v;
+        vb[i] = v;
+      }
+    }
+  }
   for (const f of state.fog) {
     const v = f.visible;
     const ex = f.explored;

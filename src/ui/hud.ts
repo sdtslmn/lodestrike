@@ -1,6 +1,6 @@
 import { SUB, TICK_RATE } from '../config';
 import type { Game } from '../game';
-import { PLAYER_CSS, iconSvg } from '../render/shapes';
+import { iconSvg } from '../render/shapes';
 import { BUILDINGS, MINE_TICKS, UNITS, displayName } from '../sim/defs';
 import type { BuildingType, Entity, UnitType } from '../sim/types';
 import { getCommands, type CmdButton } from './commands';
@@ -45,7 +45,9 @@ export class Hud {
   private panelSig = '';
   private cardSig = '';
   private buttons: CmdButton[] = [];
-  private msgs: { text: string; t: number; kind: string }[] = [];
+  private msgs: { text: string; t: number; kind: string; name?: string; color?: string }[] = [];
+  private lastRoster = 0;
+  private rosterSig = '';
   private top = { ore: -1, sup: '', time: '' };
 
   constructor() {
@@ -54,6 +56,7 @@ export class Hud {
 
   bind(game: Game): void {
     this.game = game;
+    this.rosterSig = '';
     this.panelSig = '';
     this.cardSig = '';
     this.msgs = [];
@@ -69,11 +72,55 @@ export class Hud {
     this.renderMessages(now);
   }
 
+  /** A chat line from another player (name empty for system lines). */
+  chat(name: string, color: string, text: string): void {
+    if (!name) {
+      this.message(text);
+      return;
+    }
+    this.msgs.push({ text, t: performance.now() + 4000, kind: 'chat', name, color });
+    if (this.msgs.length > 6) this.msgs.shift();
+    this.renderMessages(performance.now());
+  }
+
   private renderMessages(now: number): void {
     this.msgs = this.msgs.filter((m) => now - m.t < 4000);
     $('messages').innerHTML = this.msgs
-      .map((m) => `<div class="msg ${m.kind}" style="opacity:${Math.min(1, (4000 - (now - m.t)) / 800)}">${esc(m.text)}</div>`)
+      .map((m) => {
+        const op = Math.min(1, (4000 - (now - m.t)) / 800);
+        const who = m.name ? `<b style="color:${m.color}">${esc(m.name)}:</b> ` : '';
+        return `<div class="msg ${m.kind}" style="opacity:${op}">${who}${esc(m.text)}</div>`;
+      })
       .join('');
+  }
+
+  private renderRoster(now: number): void {
+    const g = this.game!;
+    if (now - this.lastRoster < 400) return;
+    this.lastRoster = now;
+    const rows = g.config.players.map((p, i) => {
+      const st = g.state.players[i]!;
+      const status = !st.alive ? 'out' : g.match.isBot(i) && p.kind === 'human' ? 'left, bot playing' : p.kind === 'bot' ? 'bot' : i === g.local ? 'you' : '';
+      return { name: p.name, color: g.css[i]!, team: st.team + 1, status, out: !st.alive };
+    });
+    const teams = new Set(rows.map((r) => r.team)).size;
+    const ffa = teams === rows.length;
+    const sig = JSON.stringify(rows);
+    if (sig === this.rosterSig) return;
+    this.rosterSig = sig;
+    $('roster').innerHTML = rows
+      .map((r) => `<div class="rrow${r.out ? ' out' : ''}"><i style="background:${r.color}"></i><span class="rname">${esc(r.name)}</span>` +
+        `${ffa ? '' : `<span class="rteam">T${r.team}</span>`}${r.status ? `<span class="rstat">${esc(r.status)}</span>` : ''}</div>`)
+      .join('');
+  }
+
+  private renderWaiting(now: number): void {
+    const g = this.game!;
+    const el = $('waiting');
+    if (g.waiting.length && now - g.waitingSince > 400) {
+      el.textContent = `Waiting for ${g.waiting.map((p) => g.nameOf(p)).join(', ')}...`;
+      el.style.display = 'block';
+    } else el.style.display = 'none';
   }
 
   update(now: number): void {
@@ -96,6 +143,8 @@ export class Hud {
       this.top.time = time;
     }
     if (this.msgs.length) this.renderMessages(now);
+    this.renderRoster(now);
+    this.renderWaiting(now);
 
     const dbg = $('debug');
     if (g.view.debug) {
@@ -138,7 +187,7 @@ export class Hud {
       panel.innerHTML = `<div class="empty">Nothing selected<br><span>Left-click or drag to select. Right-click to command.</span></div>`;
       return;
     }
-    const color = (e: Entity): string => (e.owner >= 0 ? PLAYER_CSS[e.owner]! : '#4fe3ff');
+    const color = (e: Entity): string => (e.owner >= 0 ? (g.css[e.owner] ?? '#fff') : '#4fe3ff');
     if (sel.length === 1) {
       const e = sel[0]!;
       let stats = '';
@@ -163,7 +212,7 @@ export class Hud {
       }
       panel.innerHTML = `<div class="single">
         <div class="portrait">${iconSvg(e.type, color(e), 72)}</div>
-        <div class="info"><div class="name">${esc(displayName(e.type))}${e.owner >= 0 && e.owner !== g.view.player ? ' <span class="enemy">(enemy)</span>' : ''}</div>
+        <div class="info"><div class="name">${esc(displayName(e.type))}${this.ownerLabel(e)}</div>
         ${hp}<div class="status">${esc(statusOf(e))}</div>${stats}${queue}</div></div>`;
       panel.querySelectorAll<HTMLButtonElement>('.qitem').forEach((b) => {
         b.onclick = () => g.issue({ t: 'cancelTrain', player: g.view.player, id: e.id, index: Number(b.dataset.i) });
@@ -185,6 +234,16 @@ export class Hud {
         g.view.selection = ev.shiftKey ? g.view.selection.filter((x) => x !== id) : [id];
       };
     });
+  }
+
+  private ownerLabel(e: Entity): string {
+    const g = this.game!;
+    if (e.owner < 0) return '';
+    const mine = e.owner === g.view.player;
+    if (mine && g.config.players.length === 2 && !g.online) return '';
+    const ally = g.state.players[e.owner]!.team === g.state.players[g.view.player]!.team;
+    const tag = mine ? '' : ally ? ' <span class="ally">(ally)</span>' : ' <span class="enemy">(enemy)</span>';
+    return ` <span class="owner" style="color:${g.css[e.owner]}">${esc(g.nameOf(e.owner))}</span>${tag}`;
   }
 
   private updateProgress(): void {

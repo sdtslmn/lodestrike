@@ -1,5 +1,5 @@
 import type { Game } from '../game';
-import { PLAYER_CSS, actionIconSvg, iconSvg } from '../render/shapes';
+import { actionIconSvg, iconSvg } from '../render/shapes';
 import { BUILDINGS, UNITS } from '../sim/defs';
 import { hasBuilt } from '../sim/orders';
 import type { BuildingType, Entity, UnitType } from '../sim/types';
@@ -31,7 +31,7 @@ export function getCommands(game: Game): CmdButton[] {
   if (!sel.length) return [];
   const p = game.view.player;
   const me = game.state.players[p]!;
-  const color = PLAYER_CSS[p]!;
+  const color = game.css[p] ?? '#3d8bff';
   const units = sel.filter((e) => e.kind === 'unit');
   const view = game.view;
   const btns: CmdButton[] = [];

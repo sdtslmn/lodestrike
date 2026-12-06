@@ -52,12 +52,25 @@ export function step(state: GameState, commands: readonly Command[]): void {
   state.tick++;
 }
 
+/** A player with no structures is eliminated (their remaining units go with them). Last team standing wins. */
 function checkVictory(state: GameState): void {
-  const alive = [false, false];
+  const hasBuilding = state.players.map(() => false);
   for (const e of state.entities.values()) {
-    if (!e.dead && e.kind === 'building' && e.owner >= 0) alive[e.owner] = true;
+    if (!e.dead && e.kind === 'building' && e.owner >= 0) hasBuilding[e.owner] = true;
   }
-  if (!alive[0] && !alive[1]) state.winner = 2;
-  else if (!alive[0]) state.winner = 1;
-  else if (!alive[1]) state.winner = 0;
+  for (const p of state.players) {
+    if (!p.alive || hasBuilding[p.id]) continue;
+    p.alive = false;
+    state.events.push({ k: 'eliminated', player: p.id });
+    const doomed = [...state.entities.values()].filter((e) => e.owner === p.id && !e.dead);
+    for (const e of doomed) {
+      e.dead = true;
+      state.events.push({ k: 'death', x: e.x, y: e.y, owner: e.owner, kind: e.kind, size: e.r });
+      if (e.kind === 'unit') clearOrders(state, e);
+      removeEntity(state, e);
+    }
+  }
+  const teams = new Set(state.players.filter((p) => p.alive).map((p) => p.team));
+  if (teams.size === 0) state.winner = -2;
+  else if (teams.size === 1) state.winner = [...teams][0]!;
 }

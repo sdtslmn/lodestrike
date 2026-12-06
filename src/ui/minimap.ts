@@ -1,6 +1,5 @@
 import { SUB, TILE_PX } from '../config';
 import type { Game } from '../game';
-import { PLAYER_CSS } from '../render/shapes';
 import { terrainMiniColors } from '../render/terrain';
 import { entityExploredBy, entityVisibleTo } from '../sim/world';
 
@@ -86,21 +85,23 @@ export class Minimap {
 
     // Fog
     const fog = g.state.fog[p]!;
-    const fd = this.fogImg!.data;
-    for (let i = 0; i < fog.visible.length; i++) fd[i * 4 + 3] = fog.visible[i] ? 0 : fog.explored[i] ? 128 : 235;
-    this.fogLayer!.getContext('2d')!.putImageData(this.fogImg!, 0, 0);
-    ctx.drawImage(this.fogLayer!, 0, 0, W, H);
+    if (!g.spectating) {
+      const fd = this.fogImg!.data;
+      for (let i = 0; i < fog.visible.length; i++) fd[i * 4 + 3] = fog.visible[i] ? 0 : fog.explored[i] ? 128 : 235;
+      this.fogLayer!.getContext('2d')!.putImageData(this.fogImg!, 0, 0);
+      ctx.drawImage(this.fogLayer!, 0, 0, W, H);
+    }
 
     for (const e of g.state.entities.values()) {
       if (e.dead) continue;
       if (e.kind === 'resource') {
-        if (!entityExploredBy(g.state, p, e)) continue;
+        if (!g.spectating && !entityExploredBy(g.state, p, e)) continue;
         ctx.fillStyle = '#4fe3ff';
         ctx.fillRect(e.tx * sx, e.ty * sy, Math.max(2, sx), Math.max(2, sy));
         continue;
       }
-      if (e.owner !== p && !entityVisibleTo(g.state, p, e)) continue;
-      ctx.fillStyle = PLAYER_CSS[e.owner] ?? '#fff';
+      if (!g.spectating && e.owner !== p && !entityVisibleTo(g.state, p, e)) continue;
+      ctx.fillStyle = g.css[e.owner] ?? '#fff';
       if (e.kind === 'building') {
         ctx.fillRect(e.tx * sx, e.ty * sy, e.w * sx, e.h * sy);
         ctx.strokeStyle = 'rgba(0,0,0,0.7)';

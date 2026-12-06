@@ -13,6 +13,7 @@ export function hashState(state: GameState): number {
   mix(state.tick);
   mix(state.rng);
   for (const p of state.players) {
+    mix(p.alive ? 1 : 0);
     mix(p.ore);
     mix(p.supplyUsed);
     mix(p.supplyCap);

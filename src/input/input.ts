@@ -3,7 +3,7 @@ import type { Game } from '../game';
 import { BUILDINGS } from '../sim/defs';
 import { rectDistRaw } from '../sim/math';
 import type { BuildingType, Entity } from '../sim/types';
-import { canPlace, entityExploredBy, entityVisibleTo } from '../sim/world';
+import { canPlace, entityExploredBy, entityVisibleTo, isHostile } from '../sim/world';
 import { getCommands } from '../ui/commands';
 
 const EDGE = 14;
@@ -30,6 +30,7 @@ export class Input {
   onPause: () => void = () => {};
   onMarker: (wx: number, wy: number, color: number) => void = () => {};
   onMessage: (text: string) => void = () => {};
+  onChatKey: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -115,7 +116,7 @@ export class Input {
     let bestScore = Infinity;
     for (const e of g.state.entities.values()) {
       if (e.dead) continue;
-      const visible = e.owner === p || (e.kind === 'resource' ? entityExploredBy(g.state, p, e) : entityVisibleTo(g.state, p, e));
+      const visible = g.spectating || e.owner === p || (e.kind === 'resource' ? entityExploredBy(g.state, p, e) : entityVisibleTo(g.state, p, e));
       if (!visible) continue;
       let d: number;
       if (e.kind === 'unit') {
@@ -324,7 +325,7 @@ export class Input {
       return;
     }
     const ids = units.map((u) => u.id);
-    if (target && target.owner !== p && target.kind !== 'resource') {
+    if (target && isHostile(g.state, p, target)) {
       g.issue({ t: 'attack', player: p, ids, target: target.id, queue });
       this.onMarker(wx, wy, 0xff5050);
       return;
@@ -368,7 +369,7 @@ export class Input {
       return;
     }
     if (cmd === 'attackMove') {
-      if (target && target.owner !== p && target.kind !== 'resource') g.issue({ t: 'attack', player: p, ids, target: target.id, queue });
+      if (target && isHostile(g.state, p, target)) g.issue({ t: 'attack', player: p, ids, target: target.id, queue });
       else g.issue({ t: 'attackMove', player: p, ids, x, y, queue });
       this.onMarker(wx, wy, 0xff5050);
       return;
@@ -423,6 +424,11 @@ export class Input {
     if (e.key === 'F10' || e.key === 'p' || e.key === 'P') {
       e.preventDefault();
       this.onPause();
+      return;
+    }
+    if (e.key === 'Enter' && g.online) {
+      e.preventDefault();
+      this.onChatKey();
       return;
     }
     if (e.key === 'Escape') {

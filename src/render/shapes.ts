@@ -1,8 +1,9 @@
 import type { Graphics } from 'pixi.js';
 import type { EntityType } from '../sim/types';
 
-export const PLAYER_COLORS = [0x3d8bff, 0xff4a3d];
-export const PLAYER_CSS = ['#3d8bff', '#ff4a3d'];
+/** Colours for the four lobby slots: blue, red, green, yellow. */
+export const PLAYER_COLORS = [0x3d8bff, 0xff4a3d, 0x3fcf6a, 0xf2c12e];
+export const PLAYER_CSS = ['#3d8bff', '#ff4a3d', '#3fcf6a', '#f2c12e'];
 export const ORE_COLOR = 0x4fe3ff;
 
 export function shade(color: number, f: number): number {

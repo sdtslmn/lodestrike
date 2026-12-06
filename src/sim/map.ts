@@ -1,4 +1,3 @@
-import { MAP_H, MAP_W } from '../config';
 import { ORE_EXPANSION, ORE_MAIN } from './defs';
 import { Rng } from './rng';
 import { T_GROUND, T_GROUND2, T_ROCK, T_SAND, T_WATER, type MapData } from './types';
@@ -10,14 +9,14 @@ export interface Spot {
 
 export interface GeneratedMap {
   map: MapData;
-  /** Top-left tile of each starting core (index 0 = top-left base, 1 = bottom-right base). */
+  /** Top-left tile of the main core spot in each corner: top-left, top-right, bottom-left, bottom-right. */
   starts: Spot[];
-  /** Top-left tiles of expansion core spots. */
+  /** Top-left tiles of expansion core spots (not including the corner mains). */
   expansions: Spot[];
   ore: { tx: number; ty: number; amount: number }[];
 }
 
-type OreSide = 'left' | 'up' | 'right' | 'down';
+type OreSide = 'left' | 'up';
 
 interface Site {
   tx: number;
@@ -31,42 +30,41 @@ interface Site {
 const CORE_W = 4;
 const CORE_H = 3;
 
-/** Sites for the top-left player. The map is 180-degree rotationally symmetric. */
-const SITES_A: Site[] = [
-  { tx: 8, ty: 9, side: 'left', amount: ORE_MAIN, patches: 8, main: true },
-  { tx: 8, ty: 38, side: 'left', amount: ORE_EXPANSION, patches: 6, main: false },
-  { tx: 38, ty: 8, side: 'up', amount: ORE_EXPANSION, patches: 6, main: false },
-];
-
-const MIRROR_SIDE: Record<OreSide, OreSide> = { left: 'right', right: 'left', up: 'down', down: 'up' };
-
-export function mirrorSite(s: Site, w: number, h: number): Site {
-  return {
-    ...s,
-    tx: w - 1 - (s.tx + CORE_W - 1),
-    ty: h - 1 - (s.ty + CORE_H - 1),
-    side: MIRROR_SIDE[s.side],
-  };
+/** Map edge length for a player count. Two players get a smaller map. */
+export function mapSizeFor(players: number): number {
+  return players <= 2 ? 96 : 128;
 }
 
-function siteCenter(s: Site): [number, number] {
-  return [s.tx + 1 + (s.side === 'right' || s.side === 'down' ? 1 : 0), s.ty + 1];
+/** Sites in the top-left quadrant; the other three quadrants are mirror images. */
+function quadrantSites(q: number): Site[] {
+  const far = Math.round(q * 0.62);
+  return [
+    { tx: 8, ty: 9, side: 'left', amount: ORE_MAIN, patches: 8, main: true },
+    { tx: 8, ty: far, side: 'left', amount: ORE_EXPANSION, patches: 6, main: false },
+    { tx: far, ty: 8, side: 'up', amount: ORE_EXPANSION, patches: 6, main: false },
+  ];
 }
 
 function orePatches(s: Site): Spot[] {
   const out: Spot[] = [];
   for (let i = 0; i < s.patches; i++) {
     const stagger = i % 2;
-    switch (s.side) {
-      case 'left':
-        out.push({ tx: s.tx - 4 - stagger, ty: s.ty + 2 - s.patches / 2 + i });
-        break;
-      default:
-        out.push({ tx: s.tx + 2 - s.patches / 2 + i, ty: s.ty - 4 - stagger });
-        break;
-    }
+    if (s.side === 'left') out.push({ tx: s.tx - 4 - stagger, ty: s.ty + 2 - s.patches / 2 + i });
+    else out.push({ tx: s.tx + 2 - s.patches / 2 + i, ty: s.ty - 4 - stagger });
   }
   return out;
+}
+
+/** The four mirror images of a rect (w x h tiles) placed at (tx, ty) in the top-left quadrant. */
+function mirrorRect(tx: number, ty: number, rw: number, rh: number, w: number, h: number): Spot[] {
+  const mx = w - tx - rw;
+  const my = h - ty - rh;
+  return [
+    { tx, ty },
+    { tx: mx, ty },
+    { tx, ty: my },
+    { tx: mx, ty: my },
+  ];
 }
 
 function valueNoise(rng: Rng, w: number, h: number, cell: number): Float64Array {
@@ -102,11 +100,11 @@ function isWalkTile(t: number): boolean {
 }
 
 function clearCircle(tiles: Uint8Array, w: number, h: number, cx: number, cy: number, r: number): void {
-  for (let y = cy - r; y <= cy + r; y++) {
-    for (let x = cx - r; x <= cx + r; x++) {
+  for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
+    for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
       if (x < 0 || y < 0 || x >= w || y >= h) continue;
-      const dx = x - cx;
-      const dy = y - cy;
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
       if (dx * dx + dy * dy > r * r + r) continue;
       const i = y * w + x;
       if (!isWalkTile(tiles[i]!)) tiles[i] = T_GROUND;
@@ -123,7 +121,7 @@ function carveLine(tiles: Uint8Array, w: number, h: number, x0: number, y0: numb
   let x = x0;
   let y = y0;
   for (;;) {
-    clearCircle(tiles, w, h, x, y, 1);
+    clearCircle(tiles, w, h, x + 0.5, y + 0.5, 1.2);
     if (x === x1 && y === y1) break;
     const e2 = 2 * err;
     if (e2 >= dy) {
@@ -137,12 +135,17 @@ function carveLine(tiles: Uint8Array, w: number, h: number, x0: number, y0: numb
   }
 }
 
-/** Make the map 180-degree rotationally symmetric by copying the first half onto the second. */
-function symmetrize(tiles: Uint8Array): void {
-  const n = tiles.length;
-  for (let i = 0; i < n; i++) {
-    const m = n - 1 - i;
-    if (i > m) tiles[i] = tiles[m]!;
+/** Copy the top-left quadrant onto the other three, mirrored. */
+function mirrorQuadrants(tiles: Uint8Array, w: number, h: number): void {
+  const hw = w / 2;
+  const hh = h / 2;
+  for (let y = 0; y < hh; y++) {
+    for (let x = 0; x < hw; x++) {
+      const t = tiles[y * w + x]!;
+      tiles[y * w + (w - 1 - x)] = t;
+      tiles[(h - 1 - y) * w + x] = t;
+      tiles[(h - 1 - y) * w + (w - 1 - x)] = t;
+    }
   }
 }
 
@@ -164,7 +167,14 @@ function flood(tiles: Uint8Array, w: number, h: number, sx: number, sy: number):
   return seen;
 }
 
-export function generateMap(seed: number, w = MAP_W, h = MAP_H): GeneratedMap {
+/**
+ * Generate a four-way mirrored map with a main base in every corner and two
+ * expansions per quadrant. Corners nobody starts in become extra expansions.
+ */
+export function generateMap(seed: number, players = 2): GeneratedMap {
+  const w = mapSizeFor(players);
+  const h = w;
+  const q = w / 2;
   const rng = new Rng((seed ^ 0x5bd1e995) | 0);
   const n1 = valueNoise(rng, w, h, 14);
   const n2 = valueNoise(rng, w, h, 6);
@@ -172,65 +182,64 @@ export function generateMap(seed: number, w = MAP_W, h = MAP_H): GeneratedMap {
   const tiles = new Uint8Array(w * h);
   for (let i = 0; i < tiles.length; i++) {
     const n = 0.62 * n1[i]! + 0.38 * n2[i]!;
-    tiles[i] =
-      n < 0.3 ? T_WATER : n < 0.35 ? T_SAND : n > 0.69 ? T_ROCK : n3[i]! > 0.64 ? T_GROUND2 : T_GROUND;
+    tiles[i] = n < 0.3 ? T_WATER : n < 0.35 ? T_SAND : n > 0.69 ? T_ROCK : n3[i]! > 0.64 ? T_GROUND2 : T_GROUND;
   }
 
-  const sitesB = SITES_A.map((s) => mirrorSite(s, w, h));
-  const allSites = [...SITES_A, ...sitesB];
-
-  // Ore for the second player is the exact mirror of the first player's ore.
-  const patches: { tx: number; ty: number; amount: number }[] = [];
-  for (const s of SITES_A) {
-    for (const p of orePatches(s)) {
-      patches.push({ tx: p.tx, ty: p.ty, amount: s.amount });
-      patches.push({ tx: w - 1 - p.tx, ty: h - 1 - p.ty, amount: s.amount });
-    }
-  }
-
-  // Clear base areas and ore lines on both sides before symmetrizing.
-  for (const s of allSites) {
-    const [cx, cy] = siteCenter(s);
+  const sites = quadrantSites(q);
+  const center = (s: Site): [number, number] => [s.tx + CORE_W / 2, s.ty + CORE_H / 2];
+  // Work on the top-left quadrant only; mirroring makes the rest.
+  for (const s of sites) {
+    const [cx, cy] = center(s);
     clearCircle(tiles, w, h, cx, cy, 9);
+    for (const p of orePatches(s)) clearCircle(tiles, w, h, p.tx + 0.5, p.ty + 0.5, 1.5);
   }
-  for (const p of patches) clearCircle(tiles, w, h, p.tx, p.ty, 1);
-  symmetrize(tiles);
+  clearCircle(tiles, w, h, q, q, 3);
+  mirrorQuadrants(tiles, w, h);
 
-  // Make sure every site is reachable from the first main base.
-  const mainA = SITES_A[0]!;
-  const [ax, ay] = siteCenter(mainA);
+  const main = sites[0]!;
+  const mx = main.tx + 2;
+  const my = main.ty + 1;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const reach = flood(tiles, w, h, ax, ay);
+    const reach = flood(tiles, w, h, mx, my);
     let changed = false;
-    for (const s of allSites) {
-      const [cx, cy] = siteCenter(s);
-      if (!reach[cy * w + cx]) {
-        carveLine(tiles, w, h, ax, ay, cx, cy);
+    for (const s of sites) {
+      const sx = s.tx + 2;
+      const sy = s.ty + 1;
+      if (!reach[sy * w + sx]) {
+        carveLine(tiles, w, h, mx, my, sx, sy);
         changed = true;
       }
     }
+    if (!reach[(q - 1) * w + q - 1]) {
+      carveLine(tiles, w, h, mx, my, q - 1, q - 1);
+      changed = true;
+    }
     if (!changed) break;
-    symmetrize(tiles);
+    mirrorQuadrants(tiles, w, h);
   }
-  // Fill any unreachable pockets so units never get trapped.
-  const reach = flood(tiles, w, h, ax, ay);
-  for (let i = 0; i < tiles.length; i++) {
-    if (isWalkTile(tiles[i]!) && !reach[i]) tiles[i] = T_ROCK;
-  }
+  // Fill unreachable pockets so units never get trapped.
+  const reach = flood(tiles, w, h, mx, my);
+  for (let i = 0; i < tiles.length; i++) if (isWalkTile(tiles[i]!) && !reach[i]) tiles[i] = T_ROCK;
 
-  for (const p of patches) tiles[p.ty * w + p.tx] = T_GROUND;
-  const ore = patches;
+  const ore: GeneratedMap['ore'] = [];
+  for (const s of sites) {
+    for (const p of orePatches(s)) {
+      for (const m of mirrorRect(p.tx, p.ty, 1, 1, w, h)) {
+        tiles[m.ty * w + m.tx] = T_GROUND;
+        ore.push({ tx: m.tx, ty: m.ty, amount: s.amount });
+      }
+    }
+  }
 
   const walk = new Uint8Array(w * h);
   for (let i = 0; i < tiles.length; i++) walk[i] = isWalkTile(tiles[i]!) ? 1 : 0;
 
+  const expansions: Spot[] = [];
+  for (const s of sites) if (!s.main) expansions.push(...mirrorRect(s.tx, s.ty, CORE_W, CORE_H, w, h));
   return {
     map: { w, h, tiles, walk },
-    starts: [
-      { tx: mainA.tx, ty: mainA.ty },
-      { tx: sitesB[0]!.tx, ty: sitesB[0]!.ty },
-    ],
-    expansions: allSites.filter((s) => !s.main).map((s) => ({ tx: s.tx, ty: s.ty })),
+    starts: mirrorRect(main.tx, main.ty, CORE_W, CORE_H, w, h),
+    expansions,
     ore,
   };
 }

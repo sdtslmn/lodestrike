@@ -3,7 +3,7 @@ import { BUILDINGS, UNITS } from './defs';
 import { isqrt } from './math';
 import { clearOrders, hasBuilt, issueOrder, stopMoving } from './orders';
 import type { Command, Entity, GameState, Order } from './types';
-import { canPlace, computeSupply, entityVisibleTo, passableAt, pushMessage, removeEntity } from './world';
+import { canPlace, computeSupply, entityVisibleTo, isHostile, passableAt, pushMessage, removeEntity } from './world';
 
 function ownedUnits(state: GameState, player: number, ids: number[]): Entity[] {
   const out: Entity[] = [];
@@ -63,7 +63,7 @@ export function applyCommand(state: GameState, cmd: Command): void {
     case 'attack': {
       const t = state.entities.get(cmd.target);
       const units = ownedUnits(state, cmd.player, cmd.ids);
-      if (!t || t.dead || t.owner === cmd.player || t.kind === 'resource' || !entityVisibleTo(state, cmd.player, t)) {
+      if (!t || t.dead || !isHostile(state, cmd.player, t) || !entityVisibleTo(state, cmd.player, t)) {
         if (t) applyCommand(state, { t: 'move', player: cmd.player, ids: cmd.ids, x: t.x, y: t.y, queue: cmd.queue });
         return;
       }

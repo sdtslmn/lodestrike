@@ -102,6 +102,10 @@ export interface PlayerStats {
 
 export interface PlayerState {
   id: number;
+  /** Players on the same team are allies: shared vision, no friendly fire. */
+  team: number;
+  /** False once the player has no structures left. */
+  alive: boolean;
   ore: number;
   supplyUsed: number;
   supplyCap: number;
@@ -130,7 +134,8 @@ export type GameEvent =
   | { k: 'death'; x: number; y: number; owner: number; kind: Kind; size: number }
   | { k: 'msg'; player: number; text: string }
   | { k: 'alert'; player: number; x: number; y: number }
-  | { k: 'done'; player: number; id: number; type: EntityType };
+  | { k: 'done'; player: number; id: number; type: EntityType }
+  | { k: 'eliminated'; player: number };
 
 export interface GameState {
   tick: number;
@@ -146,7 +151,7 @@ export interface GameState {
   /** Top-left tiles of free expansion spots (for AI and the player). */
   expansions: { tx: number; ty: number }[];
   events: GameEvent[];
-  /** -1 while playing, 0 or 1 for the winner, 2 for a draw. */
+  /** -1 while playing, -2 for a draw, otherwise the winning team. */
   winner: number;
   pathBudget: number;
   /** Damage dealt this tick, applied after every unit has acted (simultaneous resolution). */

@@ -3,7 +3,7 @@ import { BUILDINGS, UNITS } from '../sim/defs';
 import { dist, dist2, isqrt } from '../sim/math';
 import { Rng } from '../sim/rng';
 import type { BuildingType, Command, Entity, GameState, UnitType } from '../sim/types';
-import { canPlace, entityVisibleTo, findResourceNear } from '../sim/world';
+import { canPlace, entityVisibleTo, findResourceNear, isHostile } from '../sim/world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -190,7 +190,7 @@ export class AIController {
       if (!e || e.dead) this.known.delete(id);
     }
     for (const e of state.entities.values()) {
-      if (e.dead || e.kind !== 'building' || e.owner === this.player || e.owner < 0) continue;
+      if (e.dead || e.kind !== 'building' || !isHostile(state, this.player, e)) continue;
       if (entityVisibleTo(state, this.player, e)) this.known.set(e.id, { x: e.x, y: e.y });
     }
   }
@@ -308,11 +308,12 @@ export class AIController {
     let bestD = Infinity;
     for (const s of state.expansions) {
       if (!canPlace(state, this.player, 'core', s.tx, s.ty).ok) continue;
-      const enemy = state.players[1 - this.player]!;
       const x = (s.tx + 2) * SUB;
       const y = (s.ty + 1) * SUB;
-      // Prefer spots near home and away from the enemy.
-      const d = dist(x, y, main.x, main.y) * 2 - dist(x, y, enemy.startX, enemy.startY);
+      // Prefer spots near home and away from the closest enemy.
+      let enemyD = Infinity;
+      for (const p of this.enemies(state)) enemyD = Math.min(enemyD, dist(x, y, p.startX, p.startY));
+      const d = dist(x, y, main.x, main.y) * 2 - (enemyD === Infinity ? 0 : enemyD);
       if (d < bestD) {
         bestD = d;
         best = s;
@@ -336,17 +337,28 @@ export class AIController {
     return best;
   }
 
+  /** Living players on other teams. */
+  private enemies(state: GameState): GameState['players'] {
+    const me = state.players[this.player]!;
+    return state.players.filter((p) => p.alive && p.team !== me.team);
+  }
+
   private controlArmy(state: GameState, intel: Intel, main: Entity, cmds: Command[]): void {
-    const enemyId = 1 - this.player;
-    const enemy = state.players[enemyId]!;
-    // Threats near our buildings.
+    const me = state.players[this.player]!;
+    // Threats near our buildings, or (at longer odds) near an ally's.
+    const teamBuildings: Entity[] = [];
+    for (const e of state.entities.values()) {
+      if (e.dead || e.kind !== 'building' || e.owner < 0) continue;
+      if (state.players[e.owner]!.team === me.team) teamBuildings.push(e);
+    }
     let threat: Entity | null = null;
     let threatD = Infinity;
     for (const e of state.entities.values()) {
-      if (e.dead || e.owner !== enemyId || e.kind !== 'unit') continue;
+      if (e.dead || e.kind !== 'unit' || !isHostile(state, this.player, e)) continue;
       if (!entityVisibleTo(state, this.player, e)) continue;
-      for (const b of intel.buildings) {
-        const d = dist2(e.x, e.y, b.x, b.y);
+      for (const b of teamBuildings) {
+        const own = b.owner === this.player;
+        const d = dist2(e.x, e.y, b.x, b.y) * (own ? 1 : 2);
         if (d < (14 * SUB) ** 2 && d < threatD) {
           threatD = d;
           threat = e;
@@ -381,7 +393,7 @@ export class AIController {
 
     const homeSupply = home.reduce((s, u) => s + UNITS[u.type as UnitType].supply, 0);
     if (state.tick >= this.cfg.firstAttack && homeSupply >= this.waveSize) {
-      const target = this.attackTarget(state, main, enemy.startX, enemy.startY);
+      const target = this.attackTarget(state, main);
       cmds.push({ t: 'attackMove', player: this.player, ids: home.map((u) => u.id), x: target.x, y: target.y });
       this.waves++;
       this.waveSize = Math.min(40, this.waveSize + this.cfg.waveGrow);
@@ -391,7 +403,7 @@ export class AIController {
     // Field units that finished their sweep move on to the next target.
     const idleField = intel.army.filter((u) => !u.order && !u.target && dist(u.x, u.y, main.x, main.y) > 20 * SUB);
     if (idleField.length) {
-      const t = this.attackTarget(state, idleField[0]!, enemy.startX, enemy.startY);
+      const t = this.attackTarget(state, idleField[0]!);
       cmds.push({ t: 'attackMove', player: this.player, ids: idleField.map((u) => u.id), x: t.x, y: t.y });
     }
 
@@ -400,7 +412,7 @@ export class AIController {
     if (loiter.length) cmds.push({ t: 'move', player: this.player, ids: loiter, x: rallyX, y: rallyY });
   }
 
-  private attackTarget(state: GameState, from: Entity, ex: number, ey: number): { x: number; y: number } {
+  private attackTarget(state: GameState, from: Entity): { x: number; y: number } {
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const k of this.known.values()) {
@@ -411,10 +423,14 @@ export class AIController {
       }
     }
     if (best) return best;
-    // Nothing known: check the start location first, then sweep expansion spots.
-    const spots = [{ x: ex, y: ey }, ...state.expansions.map((s) => ({ x: (s.tx + 2) * SUB, y: (s.ty + 1) * SUB }))];
-    const nearStart = dist(from.x, from.y, ex, ey) < 6 * SUB;
-    if (!nearStart && this.scoutIdx === 0) return spots[0]!;
+    // Nothing known: head for the closest enemy start location first, then sweep expansion spots.
+    const starts = this.enemies(state)
+      .map((p) => ({ x: p.startX, y: p.startY }))
+      .sort((a, b) => dist2(a.x, a.y, from.x, from.y) - dist2(b.x, b.y, from.x, from.y));
+    const spots = [...starts, ...state.expansions.map((s) => ({ x: (s.tx + 2) * SUB, y: (s.ty + 1) * SUB }))];
+    if (!spots.length) return { x: from.x, y: from.y };
+    const first = spots[0]!;
+    if (this.scoutIdx === 0 && dist(from.x, from.y, first.x, first.y) >= 6 * SUB) return first;
     this.scoutIdx = (this.scoutIdx + 1 + this.rng.int(2)) % spots.length;
     return spots[this.scoutIdx]!;
   }

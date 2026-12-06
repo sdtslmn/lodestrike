@@ -17,13 +17,17 @@ export function run(state: GameState, ticks: number, cmds: (s: GameState) => Com
 
 /** Two AIs playing each other. */
 export function aiMatch(seed: number, d0: Difficulty, d1: Difficulty) {
-  const state = createGame({ seed });
-  const a = new AIController(0, d0, seed);
-  const b = new AIController(1, d1, seed);
+  return botMatch(seed, [d0, d1], [0, 1]);
+}
+
+/** Any number of AIs (2 to 4) on the given teams. */
+export function botMatch(seed: number, diffs: Difficulty[], teams: number[]) {
+  const state = createGame({ seed, teams });
+  const bots = diffs.map((d, p) => new AIController(p, d, seed));
   return {
     state,
     run(ticks: number) {
-      run(state, ticks, (s) => [...a.update(s), ...b.update(s)]);
+      run(state, ticks, (s) => bots.flatMap((b) => b.update(s)));
     },
   };
 }

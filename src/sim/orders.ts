@@ -2,10 +2,9 @@ import { SUB } from '../config';
 import { BUILDINGS, CARRY_AMOUNT, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType } from './defs';
 import { dist, gap, rectDist, rectDistRaw } from './math';
 import type { Entity, GameState, Order, UnitType } from './types';
-import { NEUTRAL } from './types';
 import {
   addBuilding, approachPoint, approachRect, canPlace, entityVisibleTo, findResourceNear,
-  isMinerActive, nearestDropoff, nearestPassable, pushMessage, tileAt,
+  isHostile, isMinerActive, nearestDropoff, nearestPassable, pushMessage, tileAt,
 } from './world';
 
 const scratch: Entity[] = [];
@@ -111,12 +110,8 @@ function startOrder(state: GameState, e: Entity): void {
 
 // ---------------------------------------------------------------- combat
 
-export function isHostile(owner: number, t: Entity): boolean {
-  return t.owner !== owner && t.owner !== NEUTRAL && t.kind !== 'resource';
-}
-
-export function validTarget(e: Entity, t: Entity | undefined): t is Entity {
-  return !!t && !t.dead && isHostile(e.owner, t);
+export function validTarget(state: GameState, e: Entity, t: Entity | undefined): t is Entity {
+  return !!t && !t.dead && isHostile(state, e.owner, t);
 }
 
 function targetPriority(t: Entity): number {
@@ -131,7 +126,7 @@ export function acquire(state: GameState, e: Entity, radius: number): Entity | n
   let best: Entity | null = null;
   let bestScore = Infinity;
   for (const c of scratch) {
-    if (c.dead || !isHostile(e.owner, c)) continue;
+    if (c.dead || !isHostile(state, e.owner, c)) continue;
     const g = gap(e, c);
     if (g > radius) continue;
     if (!entityVisibleTo(state, e.owner, c)) continue;
@@ -213,7 +208,7 @@ function fire(state: GameState, e: Entity, t: Entity): void {
     state.spatial.query(tx, ty, def.splash + SUB, scratch);
     const hits = scratch.slice();
     for (const o of hits) {
-      if (o === t || o.dead || !isHostile(e.owner, o)) continue;
+      if (o === t || o.dead || !isHostile(state, e.owner, o)) continue;
       const d = o.kind === 'unit' ? Math.max(0, dist(o.x, o.y, tx, ty) - o.r) : rectDist(o, tx, ty);
       if (d <= def.splash) damage(state, e, o, Math.floor(def.damage / 2));
     }
@@ -256,7 +251,7 @@ export function updateUnit(state: GameState, e: Entity): void {
       return;
     case 'attack': {
       const t = state.entities.get(o.target);
-      if (!validTarget(e, t)) {
+      if (!validTarget(state, e, t)) {
         nextOrder(state, e);
         return;
       }
@@ -285,7 +280,7 @@ function idle(state: GameState, e: Entity): void {
   }
   const def = UNITS[e.type as UnitType];
   let t = e.target ? state.entities.get(e.target) : undefined;
-  if (t && !validTarget(e, t)) {
+  if (t && !validTarget(state, e, t)) {
     t = undefined;
     e.target = 0;
   }
@@ -315,7 +310,7 @@ function idle(state: GameState, e: Entity): void {
 function attackMove(state: GameState, e: Entity, o: { x: number; y: number }): void {
   const def = UNITS[e.type as UnitType];
   let t = e.target ? state.entities.get(e.target) : undefined;
-  if (t && !validTarget(e, t)) {
+  if (t && !validTarget(state, e, t)) {
     t = undefined;
     e.target = 0;
   }
@@ -343,7 +338,7 @@ function attackMove(state: GameState, e: Entity, o: { x: number; y: number }): v
 function hold(state: GameState, e: Entity): void {
   const def = UNITS[e.type as UnitType];
   let t = e.target ? state.entities.get(e.target) : undefined;
-  if (t && (!validTarget(e, t) || gap(e, t) > def.range)) {
+  if (t && (!validTarget(state, e, t) || gap(e, t) > def.range)) {
     t = undefined;
     e.target = 0;
   }

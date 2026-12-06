@@ -1,9 +1,12 @@
-import type { Difficulty } from '../ai/ai';
 import { VERSION } from '../config';
-import type { MatchOptions } from '../game';
-import type { GameState } from '../sim/types';
+import type { Game } from '../game';
+import { webrtcSupported } from '../net/session';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
 
 export const CONTROLS_HTML = `
 <table class="controls">
@@ -18,76 +21,135 @@ export const CONTROLS_HTML = `
 <tr><td>Ctrl+1..9 / 1..9</td><td>Assign / recall control group (double-tap to jump)</td></tr>
 <tr><td>F1 / F2</td><td>Next idle Harvester / select whole army</td></tr>
 <tr><td>Space / Backspace</td><td>Jump to last alert / cycle Command Cores</td></tr>
+<tr><td>Enter (online)</td><td>Chat with everyone</td></tr>
 <tr><td>Arrows, screen edge, middle-drag</td><td>Scroll. Mouse wheel zooms</td></tr>
-<tr><td>Esc / P</td><td>Cancel or deselect / pause menu</td></tr>
+<tr><td>Esc / P</td><td>Cancel or deselect / menu</td></tr>
 </table>`;
 
+export type Screen = 'main' | 'lobby' | 'pause' | 'end' | null;
+
+/** Main menu, pause menu and end screen. */
 export class Menus {
-  onStart: (o: MatchOptions) => void = () => {};
+  onPlayBots: () => void = () => {};
+  onHost: () => void = () => {};
+  onJoin: (code: string) => void = () => {};
   onResume: () => void = () => {};
   onRestart: () => void = () => {};
   onQuit: () => void = () => {};
-  private difficulty: Difficulty = 'normal';
-  private speed = 1;
+  onAgain: () => void = () => {};
+  onWatch: () => void = () => {};
 
   constructor() {
     $('version').textContent = `v${VERSION}`;
     $('controls-main').innerHTML = CONTROLS_HTML;
     $('controls-pause').innerHTML = CONTROLS_HTML;
-    $('seed').setAttribute('value', String(this.randomSeed()));
-    document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => {
-      b.onclick = () => {
-        this.difficulty = b.dataset.diff as Difficulty;
-        document.querySelectorAll('[data-diff]').forEach((x) => x.classList.toggle('on', x === b));
-      };
-    });
-    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
-      b.onclick = () => {
-        this.speed = Number(b.dataset.speed);
-        document.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('on', x === b));
-      };
-    });
-    $('reseed').onclick = () => (($('seed') as HTMLInputElement).value = String(this.randomSeed()));
-    $('start').onclick = () => this.onStart(this.options());
+    const name = $<HTMLInputElement>('player-name');
+    name.value = this.storedName();
+    name.onchange = () => this.saveName(name.value);
+    $('play-bots').onclick = () => this.onPlayBots();
+    $('host-game').onclick = () => this.onHost();
+    const code = $<HTMLInputElement>('join-code');
+    code.oninput = () => (code.value = code.value.toUpperCase().replace(/[^A-Z]/g, ''));
+    code.onkeydown = (e) => {
+      if (e.key === 'Enter') this.onJoin(code.value);
+    };
+    $('join-game').onclick = () => this.onJoin(code.value);
     $('resume').onclick = () => this.onResume();
     $('restart').onclick = () => this.onRestart();
     $('quit').onclick = () => this.onQuit();
-    $('again').onclick = () => {
-      (($('seed') as HTMLInputElement).value = String(this.randomSeed()));
-      this.onStart(this.options());
-    };
+    $('again').onclick = () => this.onAgain();
     $('tomenu').onclick = () => this.onQuit();
+    $('watch').onclick = () => this.onWatch();
+    if (!webrtcSupported()) {
+      $<HTMLButtonElement>('host-game').disabled = true;
+      $<HTMLButtonElement>('join-game').disabled = true;
+      this.status('Online play is not available in this browser.');
+    }
   }
 
-  private randomSeed(): number {
-    return Math.floor(Math.random() * 1_000_000);
+  get name(): string {
+    const v = $<HTMLInputElement>('player-name').value.trim().slice(0, 20);
+    return v || 'Commander';
   }
 
-  options(): MatchOptions {
-    const seed = Math.abs(Math.floor(Number(($('seed') as HTMLInputElement).value))) || this.randomSeed();
-    return { seed, difficulty: this.difficulty, speed: this.speed };
+  private storedName(): string {
+    try {
+      return localStorage.getItem('lodestrike.name') ?? '';
+    } catch {
+      return '';
+    }
   }
 
-  show(which: 'main' | 'pause' | 'end' | null): void {
+  private saveName(v: string): void {
+    try {
+      localStorage.setItem('lodestrike.name', v.trim().slice(0, 20));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  status(text: string): void {
+    $('menu-status').textContent = text;
+  }
+
+  busy(on: boolean): void {
+    for (const id of ['play-bots', 'host-game', 'join-game']) $<HTMLButtonElement>(id).disabled = on || (id !== 'play-bots' && !webrtcSupported());
+  }
+
+  show(which: Screen): void {
     $('menu').classList.toggle('hidden', which !== 'main');
+    $('lobby').classList.toggle('hidden', which !== 'lobby');
     $('pause').classList.toggle('hidden', which !== 'pause');
     $('end').classList.toggle('hidden', which !== 'end');
   }
 
-  showEnd(state: GameState, player: number, difficulty: Difficulty): void {
-    const won = state.winner === player;
-    const draw = state.winner === 2;
-    $('end-title').textContent = draw ? 'Draw' : won ? 'Victory' : 'Defeat';
-    $('end-title').className = draw ? '' : won ? 'win' : 'lose';
-    const s = Math.floor(state.tick / 20);
-    const [a, b] = [state.players[player]!.stats, state.players[1 - player]!.stats];
-    const row = (label: string, x: number, y: number): string => `<tr><td>${label}</td><td>${x}</td><td>${y}</td></tr>`;
-    $('end-stats').innerHTML = `<p>Game length ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · Opponent: ${difficulty}</p>
-      <table class="stats-table"><tr><th></th><th>You</th><th>Opponent</th></tr>
-      ${row('Ore mined', a.oreMined, b.oreMined)}${row('Ore spent', a.oreSpent, b.oreSpent)}
-      ${row('Units trained', a.unitsTrained, b.unitsTrained)}${row('Units lost', a.unitsLost, b.unitsLost)}
-      ${row('Structures built', a.buildingsBuilt, b.buildingsBuilt)}${row('Structures lost', a.buildingsLost, b.buildingsLost)}
-      ${row('Kills', a.kills, b.kills)}</table>`;
+  showPause(online: boolean): void {
+    $('pause-title').textContent = online ? 'Menu' : 'Paused';
+    $('pause-note').textContent = online ? 'The game keeps running while this menu is open.' : '';
+    $('resume').textContent = online ? 'Back to game' : 'Resume';
+    $('restart').classList.toggle('hidden', online);
+    $('quit').textContent = online ? 'Leave game' : 'Quit to menu';
+    this.show('pause');
+  }
+
+  /** End of the match, or the local player's elimination while it continues (`ongoing`). */
+  showEnd(game: Game, ongoing: boolean, closedReason = ''): void {
+    const s = game.state;
+    const myTeam = s.players[game.local]!.team;
+    const title = $('end-title');
+    if (closedReason) {
+      title.textContent = 'Disconnected';
+      title.className = 'lose';
+    } else if (ongoing) {
+      title.textContent = 'You were eliminated';
+      title.className = 'lose';
+    } else if (s.winner === -2) {
+      title.textContent = 'Draw';
+      title.className = '';
+    } else {
+      const won = s.winner === myTeam;
+      title.textContent = won ? 'Victory' : 'Defeat';
+      title.className = won ? 'win' : 'lose';
+    }
+    const secs = Math.floor(s.tick / 20);
+    const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    const ps = game.config.players;
+    const head = ps.map((p, i) => `<th style="color:${game.css[i]}">${esc(p.name)}${i === game.local ? ' (you)' : ''}</th>`).join('');
+    const row = (label: string, f: (i: number) => number): string =>
+      `<tr><td>${label}</td>${ps.map((_, i) => `<td>${f(i)}</td>`).join('')}</tr>`;
+    const st = (i: number) => s.players[i]!.stats;
+    const teams = new Set(ps.map((p) => p.team)).size;
+    $('end-stats').innerHTML = `${closedReason ? `<p>${esc(closedReason)}</p>` : ''}
+      <p>Game time ${time}${teams < ps.length ? ' · Teams' : ' · Free-for-all'}</p>
+      <div class="scroll"><table class="stats-table"><tr><th></th>${head}</tr>
+      ${teams < ps.length ? `<tr><td>Team</td>${ps.map((p) => `<td>${p.team + 1}</td>`).join('')}</tr>` : ''}
+      ${row('Ore mined', (i) => st(i).oreMined)}${row('Ore spent', (i) => st(i).oreSpent)}
+      ${row('Units trained', (i) => st(i).unitsTrained)}${row('Units lost', (i) => st(i).unitsLost)}
+      ${row('Structures built', (i) => st(i).buildingsBuilt)}${row('Structures lost', (i) => st(i).buildingsLost)}
+      ${row('Kills', (i) => st(i).kills)}</table></div>`;
+    $('watch').classList.toggle('hidden', !ongoing || !!closedReason);
+    $('again').classList.toggle('hidden', ongoing || game.online || !!closedReason);
+    $('tomenu').textContent = game.online && ongoing ? 'Leave game' : 'Main menu';
     this.show('end');
   }
 }

@@ -51,7 +51,7 @@ export function updateBuilding(state: GameState, e: Entity): void {
   if (def.damage > 0) {
     if (e.cooldown > 0) e.cooldown--;
     let t = e.target ? state.entities.get(e.target) : undefined;
-    if (t && (!validTarget(e, t) || gap(e, t) > def.range)) {
+    if (t && (!validTarget(state, e, t) || gap(e, t) > def.range)) {
       t = undefined;
       e.target = 0;
     }

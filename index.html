@@ -18,7 +18,10 @@
     </div>
 
     <div id="debug" class="hud"></div>
+    <div id="roster" class="hud"></div>
+    <div id="waiting"></div>
     <div id="messages" class="hud"></div>
+    <div id="chatbox"><input id="chat-input" maxlength="200" placeholder="Message everyone (Enter to send, Esc to cancel)" /></div>
 
     <div id="bottom" class="hud">
       <div id="minimap-wrap" class="panel"><canvas id="minimap" width="184" height="184"></canvas></div>
@@ -34,36 +37,60 @@
         <h1>LODESTRIKE</h1>
         <p class="tag">Mine the ore. Build the army. Break their base.</p>
         <div class="opt">
-          <label>Opponent</label>
-          <div class="seg">
-            <button data-diff="easy">Easy</button><button data-diff="normal" class="on">Normal</button><button data-diff="hard">Hard</button>
-          </div>
+          <label for="player-name">Your name</label>
+          <input id="player-name" maxlength="20" />
         </div>
-        <div class="opt">
-          <label>Game speed</label>
-          <div class="seg">
-            <button data-speed="1" class="on">Normal</button><button data-speed="1.4">Faster</button>
-          </div>
+        <button id="play-bots" class="primary">Play vs bots</button>
+        <div class="online">
+          <button id="host-game">Host online game</button>
+          <div class="joinrow"><input id="join-code" maxlength="5" placeholder="CODE" autocomplete="off" /><button id="join-game">Join</button></div>
         </div>
-        <div class="opt">
-          <label for="seed">Map seed</label>
-          <div class="seedrow"><input id="seed" type="number" min="0" /><button id="reseed" title="Random seed">Random</button></div>
-        </div>
-        <button id="start" class="primary">Start game</button>
+        <p id="menu-status" class="status"></p>
         <details>
           <summary>How to play</summary>
-          <p class="howto">You start with a Command Core and six Harvesters. Harvesters mine ore automatically.
+          <p class="howto">You start with a Command Core and six Harvesters that mine ore on their own.
             Train more Harvesters, build Habitats for supply, then a Garrison to train Troopers, Wardens and Lancers.
-            Destroy every enemy structure to win. Turrets need a Garrison first.</p>
+            Destroy every enemy structure to win. Up to four players, any mix of humans and bots, in free-for-all or teams.
+            Online games use a room code: the host shares it, rivals type it in.</p>
           <div id="controls-main"></div>
         </details>
         <div class="foot"><span id="version"></span> · <a href="https://github.com/sdtslmn/lodestrike" target="_blank" rel="noopener">GitHub</a></div>
       </div>
     </div>
 
+    <div id="lobby" class="overlay hidden">
+      <div class="card wide">
+        <h2 id="lobby-title">Skirmish</h2>
+        <div id="room" class="room hidden">
+          <div>Room code <b id="room-code"></b> <button id="copy-code">Copy</button></div>
+          <div class="hint">Send this code to your rivals. They choose "Join" and type it in.</div>
+        </div>
+        <div class="presets" id="presets">
+          <span>Quick setup</span><button data-preset="1v1">1v1</button><button data-preset="2v2">2v2</button><button data-preset="ffa3">FFA 3</button><button data-preset="ffa4">FFA 4</button>
+        </div>
+        <table class="slots"><tbody id="slots"></tbody></table>
+        <div class="opt">
+          <label for="lobby-seed">Map seed</label>
+          <div class="seedrow"><input id="lobby-seed" type="number" min="0" /><button id="lobby-reseed">Random</button></div>
+        </div>
+        <div class="opt">
+          <label>Game speed</label>
+          <div class="seg" id="lobby-speed"><button data-speed="1">Normal</button><button data-speed="1.4">Faster</button></div>
+        </div>
+        <div id="lobby-chat" class="lchat hidden">
+          <div id="lobby-log" class="llog"></div>
+          <input id="lobby-input" maxlength="200" placeholder="Say something to the lobby" />
+        </div>
+        <p id="lobby-status" class="status"></p>
+        <button id="lobby-start" class="primary">Start game</button>
+        <button id="lobby-leave">Back</button>
+      </div>
+    </div>
+
     <div id="pause" class="overlay hidden">
       <div class="card">
-        <h2>Paused</h2>
+        <h2 id="pause-title">Paused</h2>
+        <p id="pause-note" class="tag"></p>
         <button id="resume" class="primary">Resume</button>
         <button id="restart">Restart match</button>
         <button id="quit">Quit to menu</button>
@@ -72,9 +99,10 @@
     </div>
 
     <div id="end" class="overlay hidden">
-      <div class="card">
+      <div class="card wide">
         <h2 id="end-title">Victory</h2>
         <div id="end-stats"></div>
+        <button id="watch" class="primary">Keep watching</button>
         <button id="again" class="primary">Play again (new map)</button>
         <button id="tomenu">Main menu</button>
       </div>

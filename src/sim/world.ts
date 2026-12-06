@@ -149,8 +149,18 @@ export function spawnPoint(state: GameState, b: Entity, towardX: number, towardY
   return approachRect(state, b.tx, b.ty, b.w, b.h, towardX, towardY);
 }
 
-export function isFriendly(a: Entity, b: Entity): boolean {
-  return a.owner === b.owner;
+export function teamOf(state: GameState, player: number): number {
+  return player >= 0 ? (state.players[player]?.team ?? -1) : -1;
+}
+
+/** True when entity t is an enemy of the given player (neutral resources never are). */
+export function isHostile(state: GameState, player: number, t: Entity): boolean {
+  if (t.owner < 0 || t.kind === 'resource' || t.owner === player) return false;
+  return teamOf(state, t.owner) !== teamOf(state, player);
+}
+
+export function isAlly(state: GameState, player: number, t: Entity): boolean {
+  return t.owner >= 0 && t.owner !== player && teamOf(state, t.owner) === teamOf(state, player);
 }
 
 export function entityVisibleTo(state: GameState, player: number, e: Entity): boolean {
@@ -269,19 +279,54 @@ export function pushMessage(state: GameState, player: number, text: string): voi
   state.events.push({ k: 'msg', player, text });
 }
 
-function newPlayer(id: number): PlayerState {
+function newPlayer(id: number, team: number): PlayerState {
   return {
-    id, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
+    id, team, alive: true, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
     stats: { oreMined: 0, oreSpent: 0, unitsTrained: 0, unitsLost: 0, buildingsBuilt: 0, buildingsLost: 0, kills: 0 },
   };
 }
 
 export interface GameOptions {
   seed: number;
+  /** Team of each player. Length is the player count (2 to 4). Defaults to a 1v1. */
+  teams?: number[];
+}
+
+/** Corner indices: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right. */
+function assignCorners(teams: number[], h: { rng: number }): number[] {
+  const n = teams.length;
+  const shuffle = (a: number[]): number[] => {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = rngNext(h) % (i + 1);
+      [a[i], a[j]] = [a[j]!, a[i]!];
+    }
+    return a;
+  };
+  if (n === 2) {
+    const pair = (rngNext(h) & 1) === 0 ? [0, 3] : [1, 2];
+    return shuffle(pair);
+  }
+  // Two teams of two: teammates share a side of the map.
+  const ids = [...new Set(teams)];
+  if (n === 4 && ids.length === 2 && teams.filter((t) => t === ids[0]).length === 2) {
+    const sides = (rngNext(h) & 1) === 0 ? [[0, 1], [2, 3]] : [[0, 2], [1, 3]];
+    const order = shuffle([0, 1]);
+    const out: number[] = new Array(n);
+    ids.forEach((team, k) => {
+      const corners = shuffle([...sides[order[k]!]!]);
+      let c = 0;
+      teams.forEach((t, p) => {
+        if (t === team) out[p] = corners[c++]!;
+      });
+    });
+    return out;
+  }
+  return shuffle([0, 1, 2, 3]).slice(0, n);
 }
 
 export function createGame(opts: GameOptions): GameState {
-  const gen = generateMap(opts.seed);
+  const teams = opts.teams && opts.teams.length >= 2 ? opts.teams.slice(0, 4) : [0, 1];
+  const gen = generateMap(opts.seed, teams.length);
   const { w, h } = gen.map;
   const state: GameState = {
     tick: 0,
@@ -290,10 +335,10 @@ export function createGame(opts: GameOptions): GameState {
     map: gen.map,
     entities: new Map(),
     nextId: 1,
-    players: [newPlayer(0), newPlayer(1)],
-    fog: [0, 1].map(() => ({ visible: new Uint8Array(w * h), explored: new Uint8Array(w * h) })),
+    players: teams.map((t, i) => newPlayer(i, t)),
+    fog: teams.map(() => ({ visible: new Uint8Array(w * h), explored: new Uint8Array(w * h) })),
     occ: new Int32Array(w * h),
-    expansions: gen.expansions,
+    expansions: [...gen.expansions],
     events: [],
     winner: -1,
     pathBudget: 0,
@@ -304,10 +349,13 @@ export function createGame(opts: GameOptions): GameState {
 
   for (const o of gen.ore) addResource(state, o.tx, o.ty, o.amount);
 
-  // Randomly decide which corner each player starts in.
-  const swap = (rngNext(state) & 1) === 1;
-  for (let p = 0; p < 2; p++) {
-    const start = gen.starts[swap ? 1 - p : p]!;
+  // Decide which corner each player starts in. Empty corners become expansions.
+  const corners = assignCorners(teams, state);
+  gen.starts.forEach((s, c) => {
+    if (!corners.includes(c)) state.expansions.push(s);
+  });
+  for (let p = 0; p < teams.length; p++) {
+    const start = gen.starts[corners[p]!]!;
     const core = addBuilding(state, 'core', p, start.tx, start.ty, true);
     state.players[p]!.startX = core.x;
     state.players[p]!.startY = core.y;
@@ -340,7 +388,7 @@ export function createGame(opts: GameOptions): GameState {
       }
     }
   }
-  for (let p = 0; p < 2; p++) {
+  for (let p = 0; p < teams.length; p++) {
     const s = computeSupply(state, p);
     state.players[p]!.supplyUsed = s.used;
     state.players[p]!.supplyCap = s.cap;
