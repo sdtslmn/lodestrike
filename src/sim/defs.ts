@@ -1,5 +1,5 @@
 import { SUB, TICK_RATE } from '../config';
-import type { BuildingType, EntityType, UnitType } from './types';
+import type { BuildingType, EntityType, QueueItem, UnitType, UpgradeId } from './types';
 
 const tiles = (t: number): number => Math.round(t * SUB);
 const secs = (s: number): number => Math.round(s * TICK_RATE);
@@ -27,6 +27,8 @@ export interface UnitDef {
   cooldown: number;
   /** Splash radius in sub-units (half damage to other enemies near the target). */
   splash: number;
+  /** Extra damage per Infantry Weapons level. */
+  dmgPerLevel: number;
   weapon: 'bullet' | 'melee' | 'shell';
   hotkey: string;
   desc: string;
@@ -43,6 +45,7 @@ export interface BuildingDef {
   sight: number;
   supply: number;
   trains: UnitType[];
+  researches: UpgradeId[];
   dropoff: boolean;
   requires: BuildingType | null;
   damage: number;
@@ -56,25 +59,25 @@ export const UNITS: Record<UnitType, UnitDef> = {
   harvester: {
     name: 'Harvester', cost: 50, supply: 1, time: secs(12), hp: 40, armor: 0,
     speed: speed(2.8), radius: tiles(0.3), sight: 7,
-    damage: 5, range: tiles(0.25), cooldown: secs(1.5), splash: 0, weapon: 'melee',
+    damage: 5, range: tiles(0.25), cooldown: secs(1.5), splash: 0, dmgPerLevel: 0, weapon: 'melee',
     hotkey: 'Q', desc: 'Mines ore and builds structures.',
   },
   trooper: {
     name: 'Trooper', cost: 50, supply: 1, time: secs(18), hp: 45, armor: 0,
     speed: speed(2.6), radius: tiles(0.35), sight: 8,
-    damage: 6, range: tiles(5), cooldown: secs(0.75), splash: 0, weapon: 'bullet',
+    damage: 6, range: tiles(5), cooldown: secs(0.75), splash: 0, dmgPerLevel: 1, weapon: 'bullet',
     hotkey: 'Q', desc: 'Ranged infantry. Cheap and versatile.',
   },
   warden: {
     name: 'Warden', cost: 100, supply: 2, time: secs(24), hp: 160, armor: 1,
     speed: speed(2.5), radius: tiles(0.48), sight: 7,
-    damage: 15, range: tiles(0.3), cooldown: secs(1.1), splash: 0, weapon: 'melee',
+    damage: 15, range: tiles(0.3), cooldown: secs(1.1), splash: 0, dmgPerLevel: 2, weapon: 'melee',
     hotkey: 'W', desc: 'Armored melee unit. Soaks damage up front.',
   },
   lancer: {
     name: 'Lancer', cost: 125, supply: 3, time: secs(30), hp: 80, armor: 0,
     speed: speed(2.0), radius: tiles(0.45), sight: 10,
-    damage: 24, range: tiles(8), cooldown: secs(2.5), splash: tiles(0.9), weapon: 'shell',
+    damage: 24, range: tiles(8), cooldown: secs(2.5), splash: tiles(0.9), dmgPerLevel: 3, weapon: 'shell',
     hotkey: 'E', desc: 'Long-range artillery with splash damage. Fragile.',
   },
 };
@@ -82,34 +85,88 @@ export const UNITS: Record<UnitType, UnitDef> = {
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   core: {
     name: 'Command Core', cost: 400, time: secs(60), hp: 1500, armor: 1, w: 4, h: 3, sight: 10,
-    supply: 10, trains: ['harvester'], dropoff: true, requires: null,
+    supply: 10, trains: ['harvester'], researches: ['haul'], dropoff: true, requires: null,
     damage: 0, range: 0, cooldown: 0,
     hotkey: 'Q', desc: 'Trains Harvesters. Ore drop-off point. Provides 10 supply.',
   },
   habitat: {
     name: 'Habitat', cost: 100, time: secs(20), hp: 400, armor: 1, w: 2, h: 2, sight: 5,
-    supply: 8, trains: [], dropoff: false, requires: null,
+    supply: 8, trains: [], researches: [], dropoff: false, requires: null,
     damage: 0, range: 0, cooldown: 0,
     hotkey: 'W', desc: 'Provides 8 supply.',
   },
   garrison: {
     name: 'Garrison', cost: 150, time: secs(40), hp: 1000, armor: 1, w: 3, h: 3, sight: 7,
-    supply: 0, trains: ['trooper', 'warden', 'lancer'], dropoff: false, requires: null,
+    supply: 0, trains: ['trooper', 'warden', 'lancer'], researches: [], dropoff: false, requires: null,
     damage: 0, range: 0, cooldown: 0,
     hotkey: 'E', desc: 'Trains Troopers, Wardens and Lancers.',
   },
   turret: {
     name: 'Turret', cost: 100, time: secs(25), hp: 300, armor: 1, w: 2, h: 2, sight: 9,
-    supply: 0, trains: [], dropoff: false, requires: 'garrison',
+    supply: 0, trains: [], researches: [], dropoff: false, requires: 'garrison',
     damage: 12, range: tiles(7), cooldown: secs(0.8),
     hotkey: 'R', desc: 'Static defense. Requires a Garrison.',
   },
+  forge: {
+    name: 'Forge', cost: 125, time: secs(35), hp: 750, armor: 1, w: 3, h: 2, sight: 6,
+    supply: 0, trains: [], researches: ['weapons', 'armor', 'structures', 'barrels', 'servos', 'cluster'],
+    dropoff: false, requires: 'garrison', damage: 0, range: 0, cooldown: 0,
+    hotkey: 'T', desc: 'Researches weapon, armor and unit upgrades. Requires a Garrison.',
+  },
 };
 
-export const UNIT_TYPES: UnitType[] = ['harvester', 'trooper', 'warden', 'lancer'];
-export const BUILDING_TYPES: BuildingType[] = ['core', 'habitat', 'garrison', 'turret'];
+export interface UpgradeDef {
+  name: string;
+  levels: number;
+  cost: number[];
+  /** Research time in ticks, per level. */
+  time: number[];
+  at: BuildingType;
+  hotkey: string;
+  desc: string;
+}
 
-export function isUnitType(t: EntityType): t is UnitType {
+export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
+  weapons: {
+    name: 'Infantry Weapons', levels: 3, cost: [100, 175, 250], time: [secs(45), secs(60), secs(75)], at: 'forge',
+    hotkey: 'Q', desc: 'More damage per level: Troopers +1, Wardens +2, Lancers +3.',
+  },
+  armor: {
+    name: 'Infantry Armor', levels: 3, cost: [100, 175, 250], time: [secs(45), secs(60), secs(75)], at: 'forge',
+    hotkey: 'W', desc: '+1 armor per level for Troopers, Wardens and Lancers.',
+  },
+  structures: {
+    name: 'Reinforced Structures', levels: 1, cost: [150], time: [secs(50)], at: 'forge',
+    hotkey: 'E', desc: '+2 armor for all structures and +1 range for Turrets.',
+  },
+  barrels: {
+    name: 'Long Barrels', levels: 1, cost: [100], time: [secs(45)], at: 'forge',
+    hotkey: 'A', desc: 'Troopers get +1 range.',
+  },
+  servos: {
+    name: 'Charge Servos', levels: 1, cost: [125], time: [secs(50)], at: 'forge',
+    hotkey: 'S', desc: 'Wardens move 25% faster.',
+  },
+  cluster: {
+    name: 'Cluster Shells', levels: 1, cost: [150], time: [secs(60)], at: 'forge',
+    hotkey: 'D', desc: 'Lancer splash radius +50%.',
+  },
+  haul: {
+    name: 'Heavy Haul', levels: 1, cost: [150], time: [secs(60)], at: 'core',
+    hotkey: 'W', desc: 'Harvesters carry 6 ore per trip instead of 5.',
+  },
+};
+
+export const UPGRADE_IDS = Object.keys(UPGRADES) as UpgradeId[];
+
+export function isUpgrade(item: QueueItem | string): item is UpgradeId {
+  return item in UPGRADES;
+}
+
+export const UNIT_TYPES: UnitType[] = ['harvester', 'trooper', 'warden', 'lancer'];
+export const BUILDING_TYPES: BuildingType[] = ['core', 'habitat', 'garrison', 'turret', 'forge'];
+
+export function isUnitType(t: EntityType | QueueItem): t is UnitType {
   return t in UNITS;
 }
 

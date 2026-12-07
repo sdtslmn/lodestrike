@@ -5,7 +5,8 @@ import type { BuildingType, Entity, EntityType, GameEvent, GameState } from '../
 import { entityExploredBy, entityVisibleTo } from '../sim/world';
 import type { ViewState } from '../view';
 import type { Camera } from './camera';
-import { PLAYER_COLORS, drawBuilding, drawOre, drawTurretBarrel, drawUnit, shade } from './shapes';
+import { PLAYER_COLORS, drawBuilding, drawOre, drawTurretBarrel, shade } from './shapes';
+import { buildUnitSprite, type UnitSprite } from './sprites';
 import { TERRAIN_RES, bakeTerrain } from './terrain';
 
 const S = TILE_PX / SUB;
@@ -15,13 +16,20 @@ const px = (v: number): number => v * S;
 
 interface View {
   root: Container;
+  /** Building or ore drawing (unused for units, which use `sprite`). */
   body: Graphics;
   extra: Graphics | null;
-  cargo: Graphics | null;
+  sprite: UnitSprite | null;
   type: EntityType;
   owner: number;
   built: boolean;
   facing: number;
+  /** Walk cycle phase, last drawn position, last shot time and how far into the walk pose we are. */
+  walk: number;
+  lastX: number;
+  lastY: number;
+  fireT: number;
+  legBlend: number;
   /** Enemy building remembered from the last time it was seen. */
   ghost: { tx: number; ty: number; w: number; h: number } | null;
 }
@@ -44,6 +52,8 @@ export class Renderer {
   private terrain: Sprite | null = null;
   private grid = new Graphics();
   private ground = new Graphics();
+  private decals = new Graphics();
+  private scorches: { x: number; y: number; r: number; t0: number }[] = [];
   private entityLayer = new Container();
   private bars = new Graphics();
   private fx = new Graphics();
@@ -75,7 +85,7 @@ export class Renderer {
     parent.appendChild(this.app.canvas);
     this.app.stage.eventMode = 'none';
     this.app.stage.interactiveChildren = false;
-    this.world.addChild(this.grid, this.ground, this.entityLayer, this.bars, this.fx);
+    this.world.addChild(this.grid, this.decals, this.ground, this.entityLayer, this.bars, this.fx);
     this.app.stage.addChild(this.world, this.screen);
   }
 
@@ -91,6 +101,7 @@ export class Renderer {
     for (const v of this.views.values()) v.root.destroy({ children: true });
     this.views.clear();
     this.effects = [];
+    this.scorches = [];
     this.lastFogTick = -1;
 
     if (this.terrain) {
@@ -136,6 +147,8 @@ export class Renderer {
     for (const ev of events) {
       if (ev.k === 'shot') {
         if (!seen(ev.x1, ev.y1) && !seen(ev.x2, ev.y2)) continue;
+        const shooter = this.views.get(ev.src);
+        if (shooter) shooter.fireT = now;
         const dur = ev.weapon === 'shell' ? 380 : ev.weapon === 'melee' ? 160 : ev.weapon === 'beam' ? 140 : 90;
         this.effects.push({
           k: ev.weapon, x1: px(ev.x1), y1: px(ev.y1), x2: px(ev.x2), y2: px(ev.y2), t0: now, dur,
@@ -144,6 +157,8 @@ export class Renderer {
       } else if (ev.k === 'death') {
         if (!seen(ev.x, ev.y)) continue;
         const big = ev.kind === 'building';
+        this.scorches.push({ x: px(ev.x), y: px(ev.y), r: big ? px(ev.size) * 0.45 : px(ev.size) * 1.1 + 4, t0: now });
+        if (this.scorches.length > 120) this.scorches.shift();
         this.effects.push({
           k: big ? 'bigdeath' : 'death', x1: px(ev.x), y1: px(ev.y), x2: 0, y2: 0, t0: now,
           dur: big ? 900 : 520, color: this.colorOf(ev.owner), size: px(ev.size),
@@ -194,7 +209,7 @@ export class Renderer {
       if (!v) v = this.createView(e);
       v.root.alpha = 1;
       if (e.kind === 'building' && e.owner !== this.player) v.ghost = { tx: e.tx, ty: e.ty, w: e.w, h: e.h };
-      this.updateView(state, e, v, alpha);
+      this.updateView(state, e, v, alpha, now);
       const x = v.root.position.x;
       const y = v.root.position.y;
       const onScreen = x > vx0 && x < vx1 && y > vy0 && y < vy1;
@@ -234,20 +249,19 @@ export class Renderer {
   }
 
   private createView(e: Entity): View {
-    const root = new Container();
-    const body = new Graphics();
-    root.addChild(body);
     const color = this.colorOf(e.owner);
+    const body = new Graphics();
+    let root = new Container();
     let extra: Graphics | null = null;
-    let cargo: Graphics | null = null;
+    let sprite: UnitSprite | null = null;
     if (e.kind === 'unit') {
-      drawUnit(body, e.type, color, px(e.r) + 1);
-      if (e.type === 'harvester') {
-        cargo = new Graphics();
-        cargo.poly([0, -5, 4, -1, 3, 4, -3, 4, -4, -1], true).fill(0x4fe3ff).stroke({ width: 1, color: 0x0d3b47 });
-        cargo.position.set(-2, 0);
-        root.addChild(cargo);
-      }
+      sprite = buildUnitSprite(e.type, color, px(e.r) + 1);
+      root = sprite.root;
+    } else {
+      root.addChild(body);
+    }
+    if (e.kind === 'unit') {
+      // drawn by the sprite
     } else if (e.kind === 'building') {
       drawBuilding(body, e.type, color, e.w * TILE_PX, e.h * TILE_PX, e.built);
       if (e.type === 'turret') {
@@ -258,23 +272,60 @@ export class Renderer {
     } else {
       drawOre(body, TILE_PX);
     }
-    const v: View = { root, body, extra, cargo, type: e.type, owner: e.owner, built: e.built, facing: 0, ghost: null };
+    const v: View = {
+      root, body, extra, sprite, type: e.type, owner: e.owner, built: e.built, facing: 0,
+      walk: 0, lastX: px(e.x), lastY: px(e.y), fireT: -1e9, legBlend: 0, ghost: null,
+    };
     this.entityLayer.addChild(root);
     this.views.set(e.id, v);
     return v;
   }
 
-  private updateView(state: GameState, e: Entity, v: View, alpha: number): void {
+  private updateView(state: GameState, e: Entity, v: View, alpha: number, now: number): void {
     const x = px(e.px + (e.x - e.px) * alpha);
     const y = px(e.py + (e.y - e.py) * alpha);
     v.root.position.set(x, y);
     const color = this.colorOf(e.owner);
-    if (e.kind === 'unit') {
+    if (e.kind === 'unit' && v.sprite) {
+      const sp = v.sprite;
+      // Turn smoothly toward the target, or toward the direction of travel.
       const t = e.target ? state.entities.get(e.target) : undefined;
-      if (t && !t.dead && !e.moving) v.facing = Math.atan2(t.y - e.y, t.x - e.x);
-      else if (e.x !== e.px || e.y !== e.py) v.facing = Math.atan2(e.y - e.py, e.x - e.px);
-      v.body.rotation = v.facing;
-      if (v.cargo) v.cargo.visible = e.carrying > 0;
+      let want = v.facing;
+      if (t && !t.dead && !e.moving) want = Math.atan2(t.y - e.y, t.x - e.x);
+      else if (e.x !== e.px || e.y !== e.py) want = Math.atan2(e.y - e.py, e.x - e.px);
+      let d = want - v.facing;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      v.facing += d * 0.35;
+      sp.body.rotation = v.facing;
+      // Walk cycle: boots step, tracks roll.
+      const moved = Math.hypot(x - v.lastX, y - v.lastY);
+      v.lastX = x;
+      v.lastY = y;
+      if (moved > 0.02 && moved < 40) {
+        v.walk += moved / Math.max(4, px(e.r) * 0.9);
+        v.legBlend = Math.min(1, v.legBlend + 0.25);
+      } else v.legBlend = Math.max(0, v.legBlend - 0.15);
+      if (sp.legs) {
+        const o = Math.sin(v.walk) * sp.stride * v.legBlend;
+        sp.legs[0].x = o;
+        sp.legs[1].x = -o;
+      }
+      if (sp.treads) {
+        const f = Math.floor(v.walk * 2) % 2;
+        sp.treads[0].visible = f === 0;
+        sp.treads[1].visible = f === 1;
+      }
+      if (sp.cargo) sp.cargo.visible = e.carrying > 0;
+      if (sp.weapon) {
+        const k = Math.max(0, 1 - (now - v.fireT) / (sp.swing ? 260 : 140));
+        if (sp.swing) sp.weapon.rotation = -1.1 * Math.sin(k * Math.PI);
+        else sp.weapon.x = -sp.recoil * k;
+        if (e.type === 'harvester' && e.order?.k === 'gather' && e.phase === 1) sp.weapon.x = Math.sin(now / 45) * sp.recoil;
+      }
+      if (sp.flash) sp.flash.visible = now - v.fireT < 70;
+      // Brief flash when hit.
+      sp.body.alpha = state.tick - e.lastHit <= 1 && now % 120 < 60 ? 0.55 : 1;
     } else if (e.kind === 'building') {
       if (v.built !== e.built) {
         v.built = e.built;
@@ -342,6 +393,14 @@ export class Renderer {
   }
 
   private drawEffects(now: number): void {
+    const dg = this.decals;
+    dg.clear();
+    this.scorches = this.scorches.filter((sc) => now - sc.t0 < 12000);
+    for (const sc of this.scorches) {
+      const a = 0.35 * Math.min(1, (12000 - (now - sc.t0)) / 3000);
+      dg.ellipse(sc.x, sc.y + 1, sc.r, sc.r * 0.75).fill({ color: 0x14100c, alpha: a });
+      dg.ellipse(sc.x - sc.r * 0.3, sc.y - sc.r * 0.2, sc.r * 0.35, sc.r * 0.25).fill({ color: 0x14100c, alpha: a * 0.8 });
+    }
     const g = this.fx;
     g.clear();
     this.effects = this.effects.filter((f) => now - f.t0 < f.dur);

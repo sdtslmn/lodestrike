@@ -1,8 +1,8 @@
 import { PATH_BUDGET, SUB } from '../config';
-import { UNITS } from './defs';
 import { dist, isqrt } from './math';
 import { smoothPath, tileCenter } from './pathfinding';
-import type { Entity, GameState, UnitType } from './types';
+import { unitSpeed } from './stats';
+import type { Entity, GameState } from './types';
 import { nearestPassable, passableAt, passableTile, tileAt } from './world';
 
 const MAX_PUSH = 48;
@@ -94,7 +94,7 @@ function moveUnit(state: GameState, e: Entity): void {
     arrive(e);
     return;
   }
-  const sp = UNITS[e.type as UnitType].speed;
+  const sp = unitSpeed(state, e);
   const dx = t[0] - e.x;
   const dy = t[1] - e.y;
   const d = isqrt(dx * dx + dy * dy);

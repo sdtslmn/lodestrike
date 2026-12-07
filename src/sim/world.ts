@@ -268,7 +268,7 @@ export function computeSupply(state: GameState, player: number): { used: number;
     if (e.dead || e.owner !== player) continue;
     if (e.kind === 'unit') used += UNITS[e.type as UnitType].supply;
     else if (e.kind === 'building') {
-      for (const u of e.prod) used += UNITS[u].supply;
+      for (const u of e.prod) if (isUnitType(u)) used += UNITS[u].supply;
       if (e.built && isBuildingType(e.type)) cap += BUILDINGS[e.type].supply;
     }
   }
@@ -283,6 +283,7 @@ function newPlayer(id: number, team: number): PlayerState {
   return {
     id, team, alive: true, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
     stats: { oreMined: 0, oreSpent: 0, unitsTrained: 0, unitsLost: 0, buildingsBuilt: 0, buildingsLost: 0, kills: 0 },
+    upgrades: { weapons: 0, armor: 0, structures: 0, barrels: 0, servos: 0, cluster: 0, haul: 0 },
   };
 }
 

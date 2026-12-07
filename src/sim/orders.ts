@@ -1,5 +1,6 @@
 import { SUB } from '../config';
-import { BUILDINGS, CARRY_AMOUNT, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType } from './defs';
+import { BUILDINGS, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType } from './defs';
+import { buildingArmor, carryAmount, unitArmor, unitDamage, unitRange, unitSplash } from './stats';
 import { dist, gap, rectDist, rectDistRaw } from './math';
 import type { Entity, GameState, Order, UnitType } from './types';
 import {
@@ -156,8 +157,8 @@ export function resolveHits(state: GameState): void {
 
 function applyDamage(state: GameState, srcId: number, srcOwner: number, t: Entity, amount: number): void {
   let armor = 0;
-  if (t.kind === 'unit') armor = UNITS[t.type as UnitType].armor;
-  else if (isBuildingType(t.type) && t.built) armor = BUILDINGS[t.type].armor;
+  if (t.kind === 'unit') armor = unitArmor(state, t);
+  else if (isBuildingType(t.type) && t.built) armor = buildingArmor(state, t);
   t.hp -= Math.max(1, amount - armor);
   t.lastHit = state.tick;
   const owner = state.players[t.owner];
@@ -199,27 +200,28 @@ function applyDamage(state: GameState, srcId: number, srcOwner: number, t: Entit
 
 function fire(state: GameState, e: Entity, t: Entity): void {
   const def = UNITS[e.type as UnitType];
+  const dmg = unitDamage(state, e);
+  const splash = unitSplash(state, e);
   e.cooldown = def.cooldown;
-  state.events.push({ k: 'shot', weapon: def.weapon, x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
-  damage(state, e, t, def.damage);
-  if (def.splash > 0) {
+  state.events.push({ k: 'shot', src: e.id, weapon: def.weapon, x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
+  damage(state, e, t, dmg);
+  if (splash > 0) {
     const tx = t.x;
     const ty = t.y;
-    state.spatial.query(tx, ty, def.splash + SUB, scratch);
+    state.spatial.query(tx, ty, splash + SUB, scratch);
     const hits = scratch.slice();
     for (const o of hits) {
       if (o === t || o.dead || !isHostile(state, e.owner, o)) continue;
       const d = o.kind === 'unit' ? Math.max(0, dist(o.x, o.y, tx, ty) - o.r) : rectDist(o, tx, ty);
-      if (d <= def.splash) damage(state, e, o, Math.floor(def.damage / 2));
+      if (d <= splash) damage(state, e, o, Math.floor(dmg / 2));
     }
   }
 }
 
 /** Attack t if in range, otherwise chase it (when allowed). */
 function engage(state: GameState, e: Entity, t: Entity, allowMove: boolean): void {
-  const def = UNITS[e.type as UnitType];
   e.target = t.id;
-  if (gap(e, t) <= def.range) {
+  if (gap(e, t) <= unitRange(state, e)) {
     if (e.moving) stopMoving(e);
     if (e.cooldown === 0) fire(state, e, t);
   } else if (allowMove) {
@@ -293,7 +295,7 @@ function idle(state: GameState, e: Entity): void {
     }
   }
   if (t) {
-    if (dist(e.x, e.y, e.homeX, e.homeY) > LEASH && gap(e, t) > def.range) {
+    if (dist(e.x, e.y, e.homeX, e.homeY) > LEASH && gap(e, t) > unitRange(state, e)) {
       e.target = 0;
       issueOrder(state, e, { k: 'move', x: e.homeX, y: e.homeY }, false);
       return;
@@ -336,13 +338,13 @@ function attackMove(state: GameState, e: Entity, o: { x: number; y: number }): v
 }
 
 function hold(state: GameState, e: Entity): void {
-  const def = UNITS[e.type as UnitType];
+  const range = unitRange(state, e);
   let t = e.target ? state.entities.get(e.target) : undefined;
-  if (t && (!validTarget(state, e, t) || gap(e, t) > def.range)) {
+  if (t && (!validTarget(state, e, t) || gap(e, t) > range)) {
     t = undefined;
     e.target = 0;
   }
-  if (!t && (state.tick + e.id) % 4 === 0) t = acquire(state, e, def.range) ?? undefined;
+  if (!t && (state.tick + e.id) % 4 === 0) t = acquire(state, e, range) ?? undefined;
   if (t) engage(state, e, t, false);
 }
 
@@ -398,7 +400,7 @@ function gather(state: GameState, e: Entity): void {
       return;
     }
     if (--e.timer > 0) return;
-    const amt = Math.min(CARRY_AMOUNT, res.amount);
+    const amt = Math.min(carryAmount(state, e), res.amount);
     res.amount -= amt;
     e.carrying = amt;
     res.miner = 0;

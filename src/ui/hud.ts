@@ -1,8 +1,9 @@
 import { SUB, TICK_RATE } from '../config';
 import type { Game } from '../game';
-import { iconSvg } from '../render/shapes';
-import { BUILDINGS, MINE_TICKS, UNITS, displayName } from '../sim/defs';
-import type { BuildingType, Entity, UnitType } from '../sim/types';
+import { iconSvg, queueIconSvg } from '../render/shapes';
+import { BUILDINGS, MINE_TICKS, UNITS, UPGRADES, displayName, isUpgrade } from '../sim/defs';
+import { buildingArmor, carryAmount, itemTime, level, turretRange, unitArmor, unitDamage, unitRange, unitSpeed, unitSplash } from '../sim/stats';
+import type { BuildingType, Entity, GameState, QueueItem, UnitType } from '../sim/types';
 import { getCommands, type CmdButton } from './commands';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,11 +17,22 @@ function fmtTime(ticks: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function statusOf(e: Entity): string {
+function itemName(state: GameState, owner: number, item: QueueItem): string {
+  if (!isUpgrade(item)) return UNITS[item].name;
+  const u = UPGRADES[item];
+  return u.levels > 1 ? `${u.name} ${Math.min(u.levels, level(state, owner, item) + 1)}` : u.name;
+}
+
+/** "12 (+2)" when an upgrade changes a stat. */
+function withBonus(v: string, base: number, now: number): string {
+  return now > base ? `${v} <span class="bonus">(+${+(now - base).toFixed(1)})</span>` : v;
+}
+
+function statusOf(state: GameState, e: Entity): string {
   if (e.kind === 'resource') return `${e.amount} ore remaining`;
   if (e.kind === 'building') {
     if (!e.built) return `Under construction: ${Math.floor((e.progress / BUILDINGS[e.type as BuildingType].time) * 100)}%`;
-    if (e.prod.length) return `Training ${UNITS[e.prod[0]!].name}`;
+    if (e.prod.length) return `${isUpgrade(e.prod[0]!) ? 'Researching' : 'Training'} ${itemName(state, e.owner, e.prod[0]!)}`;
     if (e.type === 'turret') return e.target ? 'Firing' : 'Watching';
     return 'Idle';
   }
@@ -177,7 +189,7 @@ export class Hud {
     let sig: string;
     if (sel.length === 1) {
       const e = sel[0]!;
-      sig = `1|${e.id}|${e.hp}|${statusOf(e)}|${e.prod.join(',')}|${e.amount}`;
+      sig = `1|${e.id}|${e.hp}|${statusOf(g.state, e)}|${e.prod.join(',')}|${e.amount}`;
     } else {
       sig = `n|${sel.map((e) => `${e.id}:${Math.ceil((e.hp / e.maxHp) * 8)}`).join(',')}`;
     }
@@ -193,27 +205,44 @@ export class Hud {
       let stats = '';
       if (e.kind === 'unit') {
         const d = UNITS[e.type as UnitType];
-        stats = `<div class="stats">Damage ${d.damage}${d.splash ? ' (splash)' : ''} · Range ${(d.range / SUB).toFixed(1)} · Armor ${d.armor} · Speed ${((d.speed * TICK_RATE) / SUB).toFixed(1)}</div>`;
+        const st = g.state;
+        const dmg = unitDamage(st, e);
+        const rng = unitRange(st, e);
+        const arm = unitArmor(st, e);
+        const spd = unitSpeed(st, e);
+        const tps = (v: number): number => (v * TICK_RATE) / SUB;
+        const bits = [
+          `Damage ${withBonus(String(dmg), d.damage, dmg)}${d.splash ? ` (splash ${(unitSplash(st, e) / SUB).toFixed(1)})` : ''}`,
+          `Range ${withBonus((rng / SUB).toFixed(1), d.range / SUB, rng / SUB)}`,
+          `Armor ${withBonus(String(arm), d.armor, arm)}`,
+          `Speed ${withBonus(tps(spd).toFixed(1), tps(d.speed), tps(spd))}`,
+        ];
+        if (e.type === 'harvester') bits.push(`Carries ${carryAmount(st, e)}`);
+        stats = `<div class="stats">${bits.join(' · ')}</div>`;
       } else if (e.kind === 'building') {
         const d = BUILDINGS[e.type as BuildingType];
-        const bits = [`Armor ${d.armor}`];
+        const arm = buildingArmor(g.state, e);
+        const bits = [`Armor ${withBonus(String(arm), d.armor, arm)}`];
         if (d.supply) bits.push(`Supply +${d.supply}`);
-        if (d.damage) bits.push(`Damage ${d.damage} · Range ${(d.range / SUB).toFixed(0)}`);
+        if (d.damage) {
+          const r = turretRange(g.state, e);
+          bits.push(`Damage ${d.damage} · Range ${withBonus((r / SUB).toFixed(0), d.range / SUB, r / SUB)}`);
+        }
         stats = `<div class="stats">${bits.join(' · ')}</div>`;
       } else {
-        stats = `<div class="stats">Harvesters carry 5 ore per trip (${(MINE_TICKS / TICK_RATE).toFixed(0)}s mining)</div>`;
+        stats = `<div class="stats">Harvesters carry 5 ore per trip, 6 with Heavy Haul (${(MINE_TICKS / TICK_RATE).toFixed(0)}s mining)</div>`;
       }
       const hp = e.kind === 'resource' ? '' : `<div class="hpline"><div class="hpbar"><div style="width:${(e.hp / e.maxHp) * 100}%"></div></div><span>${e.hp} / ${e.maxHp}</span></div>`;
       let queue = '';
       if (e.kind === 'building' && e.owner === g.view.player && e.prod.length) {
         queue = `<div class="queue">${e.prod
-          .map((u, i) => `<button class="qitem" data-i="${i}" title="Cancel ${UNITS[u].name}">${iconSvg(u, color(e), 30)}${i === 0 ? '<div class="qprog"><div id="qprog-fill"></div></div>' : ''}</button>`)
+          .map((u, i) => `<button class="qitem" data-i="${i}" title="Cancel ${esc(itemName(g.state, e.owner, u))}">${queueIconSvg(u, color(e), 30)}${i === 0 ? '<div class="qprog"><div id="qprog-fill"></div></div>' : ''}</button>`)
           .join('')}</div>`;
       }
       panel.innerHTML = `<div class="single">
         <div class="portrait">${iconSvg(e.type, color(e), 72)}</div>
         <div class="info"><div class="name">${esc(displayName(e.type))}${this.ownerLabel(e)}</div>
-        ${hp}<div class="status">${esc(statusOf(e))}</div>${stats}${queue}</div></div>`;
+        ${hp}<div class="status">${esc(statusOf(g.state, e))}</div>${stats}${queue}</div></div>`;
       panel.querySelectorAll<HTMLButtonElement>('.qitem').forEach((b) => {
         b.onclick = () => g.issue({ t: 'cancelTrain', player: g.view.player, id: e.id, index: Number(b.dataset.i) });
       });
@@ -252,18 +281,21 @@ export class Hud {
     if (!fill || g.view.selection.length !== 1) return;
     const e = g.state.entities.get(g.view.selection[0]!);
     if (!e || !e.prod.length) return;
-    fill.style.width = `${(e.prodTime / UNITS[e.prod[0]!].time) * 100}%`;
+    fill.style.width = `${(e.prodTime / itemTime(g.state, e.owner, e.prod[0]!)) * 100}%`;
   }
 
   private renderCard(): void {
     const g = this.game!;
     this.buttons = getCommands(g);
-    const sig = this.buttons.map((b) => `${b.key}${b.enabled ? 1 : 0}${b.active ? 1 : 0}`).join('|') + `|${g.view.selection.join(',')}`;
+    const sig = this.buttons.map((b) => `${b.key}${b.enabled ? 1 : 0}${b.active ? 1 : 0}${b.pips?.have ?? ''}${b.cost ?? ''}`).join('|') + `|${g.view.selection.join(',')}`;
     if (sig === this.cardSig) return;
     this.cardSig = sig;
     const card = $('cmdcard');
     card.innerHTML = this.buttons
-      .map((b, i) => `<button class="cmd${b.enabled ? '' : ' disabled'}${b.active ? ' active' : ''}" data-i="${i}">${b.icon}<span class="hk">${b.key}</span></button>`)
+      .map((b, i) => {
+        const pips = b.pips ? `<span class="pips">${Array.from({ length: b.pips.max }, (_, k) => `<i class="${k < b.pips!.have ? 'on' : ''}"></i>`).join('')}</span>` : '';
+        return `<button class="cmd${b.enabled ? '' : ' disabled'}${b.active ? ' active' : ''}" data-i="${i}">${b.icon}<span class="hk">${b.key}</span>${pips}</button>`;
+      })
       .join('');
     card.querySelectorAll<HTMLButtonElement>('.cmd').forEach((el) => {
       const b = this.buttons[Number(el.dataset.i)]!;

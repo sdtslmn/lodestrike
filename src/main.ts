@@ -6,8 +6,8 @@ import type { MatchConfig } from './match';
 import { ClientSession, HostSession, configFromLobby, normalizeCode, type LobbyState, type MatchLink } from './net/session';
 import { Renderer } from './render/renderer';
 import { PLAYER_CSS } from './render/shapes';
-import type { UnitType } from './sim/types';
-import { addUnit } from './sim/world';
+import type { BuildingType, UnitType } from './sim/types';
+import { addBuilding, addUnit } from './sim/world';
 import { Hud } from './ui/hud';
 import { LobbyUI, localLobby } from './ui/lobby';
 import { Menus } from './ui/menu';
@@ -285,6 +285,15 @@ async function boot(): Promise<void> {
     },
     spawn(type: UnitType, owner: number, tx: number, ty: number) {
       if (game && !game.online) return addUnit(game.state, type, owner, tx * SUB + SUB / 2, ty * SUB + SUB / 2).id;
+      return 0;
+    },
+    /** Debug helper: reveal the whole map (single player only). */
+    reveal() {
+      if (game && !game.online) renderer.revealAll = true;
+    },
+    /** Debug helper: place a finished structure (single player only). */
+    build(type: BuildingType, owner: number, tx: number, ty: number) {
+      if (game && !game.online) return addBuilding(game.state, type, owner, tx, ty, true).id;
       return 0;
     },
   };

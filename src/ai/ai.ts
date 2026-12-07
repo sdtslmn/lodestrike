@@ -1,8 +1,9 @@
 import { MAX_SUPPLY, SUB, TICK_RATE } from '../config';
-import { BUILDINGS, UNITS } from '../sim/defs';
+import { BUILDINGS, UNITS, UPGRADES } from '../sim/defs';
 import { dist, dist2, isqrt } from '../sim/math';
 import { Rng } from '../sim/rng';
-import type { BuildingType, Command, Entity, GameState, UnitType } from '../sim/types';
+import { itemCost, level, researching } from '../sim/stats';
+import type { BuildingType, Command, Entity, GameState, UnitType, UpgradeId } from '../sim/types';
 import { canPlace, entityVisibleTo, findResourceNear, isHostile } from '../sim/world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -18,6 +19,10 @@ interface AIConfig {
   mix: Record<'trooper' | 'warden' | 'lancer', number>;
   supplyBuffer: number;
   expandAt: number;
+  /** Tick after which the bot builds a Forge (never for Easy). */
+  forgeAt: number;
+  /** Research order. Repeats mean the next level. */
+  research: UpgradeId[];
 }
 
 const MIN = 60 * TICK_RATE;
@@ -26,14 +31,17 @@ export const AI_CONFIGS: Record<Difficulty, AIConfig> = {
   easy: {
     thinkEvery: 30, workerTarget: 12, garrisons: 1, turrets: 0, firstAttack: 6 * MIN,
     waveStart: 6, waveGrow: 2, mix: { trooper: 3, warden: 1, lancer: 0 }, supplyBuffer: 2, expandAt: 99 * MIN,
+    forgeAt: 99 * MIN, research: [],
   },
   normal: {
     thinkEvery: 15, workerTarget: 16, garrisons: 2, turrets: 1, firstAttack: 4 * MIN,
     waveStart: 9, waveGrow: 3, mix: { trooper: 5, warden: 3, lancer: 2 }, supplyBuffer: 4, expandAt: 9 * MIN,
+    forgeAt: 6 * MIN, research: ['weapons', 'armor', 'barrels', 'weapons', 'cluster', 'armor', 'servos', 'structures', 'weapons', 'armor'],
   },
   hard: {
     thinkEvery: 8, workerTarget: 20, garrisons: 3, turrets: 2, firstAttack: 3 * MIN,
     waveStart: 10, waveGrow: 4, mix: { trooper: 5, warden: 3, lancer: 2 }, supplyBuffer: 6, expandAt: 6 * MIN,
+    forgeAt: 4 * MIN + 30 * TICK_RATE, research: ['weapons', 'barrels', 'armor', 'weapons', 'cluster', 'servos', 'armor', 'weapons', 'structures', 'armor'],
   },
 };
 
@@ -143,10 +151,13 @@ export class AIController {
       }
     }
 
+    // ---- upgrades
+    budget = this.upgrades(state, intel, main, garrisonsBuilt, budget, cmds);
+
     // ---- army production
     const armyCount: Record<string, number> = { trooper: 0, warden: 0, lancer: 0 };
     for (const u of intel.army) armyCount[u.type] = (armyCount[u.type] ?? 0) + 1;
-    for (const b of intel.buildings) for (const p of b.prod) if (p !== 'harvester') armyCount[p] = (armyCount[p] ?? 0) + 1;
+    for (const b of intel.buildings) for (const p of b.prod) if (p === 'trooper' || p === 'warden' || p === 'lancer') armyCount[p] = (armyCount[p] ?? 0) + 1;
     for (const g of intel.buildings) {
       if (g.type !== 'garrison' || !g.built || g.prod.length >= 2) continue;
       const choice = this.pickUnit(armyCount);
@@ -161,6 +172,41 @@ export class AIController {
     // ---- army control
     this.controlArmy(state, intel, main, cmds);
     return cmds;
+  }
+
+  /** Build a Forge when it is time, research in the configured order, and Heavy Haul at the Core. Returns the budget left. */
+  private upgrades(state: GameState, intel: Intel, main: Entity, garrisonsBuilt: number, budget: number, cmds: Command[]): number {
+    if (state.tick < this.cfg.forgeAt) return budget;
+    const forges = intel.buildings.filter((b) => b.type === 'forge');
+    if (!forges.length && garrisonsBuilt > 0 && (intel.pending.forge ?? 0) === 0 && budget >= BUILDINGS.forge.cost + 50) {
+      if (this.tryBuild(state, intel, main, 'forge', cmds)) budget -= BUILDINGS.forge.cost;
+    }
+    const reserve = 100;
+    const forge = forges.find((f) => f.built && f.prod.length === 0);
+    if (forge) {
+      const seen: Partial<Record<UpgradeId, number>> = {};
+      for (const id of this.cfg.research) {
+        seen[id] = (seen[id] ?? 0) + 1;
+        if (level(state, this.player, id) >= seen[id]! || researching(state, this.player, id)) continue;
+        if (level(state, this.player, id) >= UPGRADES[id].levels) continue;
+        if ((id === 'cluster' && this.cfg.mix.lancer === 0) || (id === 'servos' && this.cfg.mix.warden === 0)) continue;
+        const cost = itemCost(state, this.player, id);
+        if (budget >= cost + reserve) {
+          cmds.push({ t: 'research', player: this.player, id: forge.id, up: id });
+          budget -= cost;
+        }
+        break;
+      }
+    }
+    const core = intel.cores.find((c) => c.built && c.prod.length === 0);
+    if (core && intel.workers.length >= 14 && level(state, this.player, 'haul') === 0 && !researching(state, this.player, 'haul')) {
+      const cost = itemCost(state, this.player, 'haul');
+      if (budget >= cost + reserve) {
+        cmds.push({ t: 'research', player: this.player, id: core.id, up: 'haul' });
+        budget -= cost;
+      }
+    }
+    return budget;
   }
 
   private gather(state: GameState): Intel {

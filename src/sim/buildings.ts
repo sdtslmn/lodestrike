@@ -1,8 +1,9 @@
 import { SUB } from '../config';
-import { BUILDINGS, UNITS } from './defs';
+import { BUILDINGS, UPGRADES, isUpgrade } from './defs';
 import { gap } from './math';
 import { acquire, damage, issueOrder, validTarget } from './orders';
-import type { BuildingType, Entity, GameState } from './types';
+import { itemTime, turretRange } from './stats';
+import type { BuildingType, Entity, GameState, UnitType } from './types';
 import { addUnit, findResourceNear, pushMessage, spawnPoint } from './world';
 
 export function updateBuilding(state: GameState, e: Entity): void {
@@ -24,10 +25,22 @@ export function updateBuilding(state: GameState, e: Entity): void {
     return;
   }
 
-  if (e.prod.length > 0) {
-    const ut = e.prod[0]!;
+  if (e.prod.length > 0 && isUpgrade(e.prod[0]!)) {
+    const up = e.prod[0];
     e.prodTime++;
-    if (e.prodTime >= UNITS[ut].time) {
+    if (e.prodTime >= itemTime(state, e.owner, up)) {
+      const pl = state.players[e.owner]!;
+      pl.upgrades[up] = Math.min(UPGRADES[up].levels, pl.upgrades[up] + 1);
+      e.prod.shift();
+      e.prodTime = 0;
+      state.events.push({ k: 'done', player: e.owner, id: e.id, type: up });
+      const lv = UPGRADES[up].levels > 1 ? ` level ${pl.upgrades[up]}` : '';
+      pushMessage(state, e.owner, `${UPGRADES[up].name}${lv} complete`);
+    }
+  } else if (e.prod.length > 0) {
+    const ut = e.prod[0] as UnitType;
+    e.prodTime++;
+    if (e.prodTime >= itemTime(state, e.owner, ut)) {
       const toward = e.hasRally ? { x: e.rallyX, y: e.rallyY } : { x: e.x, y: e.y + 8 * SUB };
       const p = spawnPoint(state, e, toward.x, toward.y);
       const u = addUnit(state, ut, e.owner, p.x, p.y);
@@ -51,17 +64,18 @@ export function updateBuilding(state: GameState, e: Entity): void {
   if (def.damage > 0) {
     if (e.cooldown > 0) e.cooldown--;
     let t = e.target ? state.entities.get(e.target) : undefined;
-    if (t && (!validTarget(state, e, t) || gap(e, t) > def.range)) {
+    const range = turretRange(state, e);
+    if (t && (!validTarget(state, e, t) || gap(e, t) > range)) {
       t = undefined;
       e.target = 0;
     }
     if (!t && (state.tick + e.id) % 4 === 0) {
-      t = acquire(state, e, def.range) ?? undefined;
+      t = acquire(state, e, range) ?? undefined;
       if (t) e.target = t.id;
     }
     if (t && e.cooldown === 0) {
       e.cooldown = def.cooldown;
-      state.events.push({ k: 'shot', weapon: 'beam', x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
+      state.events.push({ k: 'shot', src: e.id, weapon: 'beam', x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
       damage(state, e, t, def.damage);
     }
   }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 (2026-12-07)
+
+Upgrades and new unit art.
+
+- New structure: Forge (125 ore, needs a Garrison) for research
+- Infantry Weapons 1-3: Troopers +1, Wardens +2, Lancers +3 damage per level
+- Infantry Armor 1-3: +1 armor per level for combat units
+- Reinforced Structures: +2 armor for structures, +1 Turret range
+- Long Barrels (Trooper +1 range), Charge Servos (Warden +25% speed), Cluster Shells (Lancer splash +50%)
+- Heavy Haul at the Command Core: Harvesters carry 6 ore instead of 5
+- Command card shows upgrade levels as pips; the selection panel shows upgraded stats in green
+- Bots build a Forge and research (Normal and Hard)
+- Units redrawn as top-down soldiers and vehicles: helmets, shoulders, arms and weapons, boots that step while walking,
+  weapon recoil and muzzle flashes, a Warden with shield and maul, a Lancer with power pack and cannon, a tracked Harvester
+- Drop shadows for units and structures, scorch marks where units fall, matching HUD icons
+
 ## 0.2.0 (2026-12-06)
 
 Bots and rivals.

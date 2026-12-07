@@ -1,5 +1,6 @@
 import { SUB } from '../config';
-import { BUILDINGS, UNITS } from './defs';
+import { BUILDINGS, UNITS, UPGRADES } from './defs';
+import { itemCost, level, researching } from './stats';
 import { isqrt } from './math';
 import { clearOrders, hasBuilt, issueOrder, stopMoving } from './orders';
 import type { Command, Entity, GameState, Order } from './types';
@@ -148,16 +149,45 @@ export function applyCommand(state: GameState, cmd: Command): void {
       b.prod.push(cmd.u);
       return;
     }
+    case 'research': {
+      const b = state.entities.get(cmd.id);
+      if (!b || b.dead || b.owner !== cmd.player || b.kind !== 'building' || !b.built) return;
+      const def = BUILDINGS[b.type as keyof typeof BUILDINGS];
+      const up = UPGRADES[cmd.up];
+      if (!def || !up || !def.researches.includes(cmd.up)) return;
+      if (level(state, cmd.player, cmd.up) >= up.levels) {
+        pushMessage(state, cmd.player, `${up.name} is fully researched`);
+        return;
+      }
+      if (researching(state, cmd.player, cmd.up)) {
+        pushMessage(state, cmd.player, `${up.name} is already being researched`);
+        return;
+      }
+      if (b.prod.length >= 5) {
+        pushMessage(state, cmd.player, 'Queue is full');
+        return;
+      }
+      const cost = itemCost(state, cmd.player, cmd.up);
+      if (player.ore < cost) {
+        pushMessage(state, cmd.player, 'Not enough ore');
+        return;
+      }
+      player.ore -= cost;
+      player.stats.oreSpent += cost;
+      b.prod.push(cmd.up);
+      return;
+    }
     case 'cancelTrain': {
       const b = state.entities.get(cmd.id);
       if (!b || b.dead || b.owner !== cmd.player || b.kind !== 'building') return;
       const idx = cmd.index < 0 ? b.prod.length - 1 : cmd.index;
-      const ut = b.prod[idx];
-      if (!ut) return;
+      const item = b.prod[idx];
+      if (!item) return;
+      const cost = itemCost(state, cmd.player, item);
       b.prod.splice(idx, 1);
       if (idx === 0) b.prodTime = 0;
-      player.ore += UNITS[ut].cost;
-      player.stats.oreSpent -= UNITS[ut].cost;
+      player.ore += cost;
+      player.stats.oreSpent -= cost;
       return;
     }
     case 'cancelBuilding': {

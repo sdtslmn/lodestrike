@@ -45,8 +45,9 @@ You start with a Command Core and six Harvesters that go straight to work on the
 | Shift + order | Queue the order |
 | A, then click | Attack-move: walk there and fight anything on the way |
 | M / S / H | Move / Stop / Hold position |
-| Q W E R (Harvesters selected) | Build Command Core, Habitat, Garrison, Turret |
+| Q W E R T (Harvesters selected) | Build Command Core, Habitat, Garrison, Turret, Forge |
 | Q W E (building selected) | Train units. X cancels the last one, Y sets a rally point |
+| Q W E A S D (Forge selected) | Research upgrades |
 | Ctrl+1..9, then 1..9 | Assign and recall control groups. Double-tap to jump the camera |
 | F1 / F2 | Next idle Harvester / select the whole army |
 | Space / Backspace | Jump to the last alert / cycle Command Cores |
@@ -56,6 +57,8 @@ You start with a Command Core and six Harvesters that go straight to work on the
 | F3 / F4 | Debug overlay / tile grid |
 
 ### Units
+
+![Units in the four player colours](docs/units.png)
 
 | Unit | Cost | Supply | Role |
 | --- | --- | --- | --- |
@@ -72,8 +75,23 @@ You start with a Command Core and six Harvesters that go straight to work on the
 | Habitat | 100 | +8 supply |
 | Garrison | 150 | Trains Troopers, Wardens and Lancers |
 | Turret | 100 | Static defense, range 7. Needs a Garrison |
+| Forge | 125 | Researches upgrades. Needs a Garrison |
 
-Bots come in three levels. Easy builds slowly and attacks late. Normal expands and sends waves from about four minutes in. Hard macros harder, builds three Garrisons and attacks early. Bots go after the nearest enemy and help defend allied bases.
+### Upgrades
+
+Research happens at the Forge (and Heavy Haul at the Command Core). Each building researches one thing at a time; build a second Forge to research two at once. Upgrades apply to every unit you own, including ones already on the field.
+
+| Upgrade | Cost | Effect |
+| --- | --- | --- |
+| Infantry Weapons 1-3 | 100 / 175 / 250 | Damage per level: Trooper +1, Warden +2, Lancer +3 |
+| Infantry Armor 1-3 | 100 / 175 / 250 | +1 armor per level for Troopers, Wardens and Lancers |
+| Reinforced Structures | 150 | +2 armor for all structures, +1 Turret range |
+| Long Barrels | 100 | Troopers +1 range |
+| Charge Servos | 125 | Wardens move 25% faster |
+| Cluster Shells | 150 | Lancer splash radius +50% |
+| Heavy Haul (Command Core) | 150 | Harvesters carry 6 ore per trip instead of 5 |
+
+Bots come in three levels. Easy builds slowly, attacks late and never upgrades. Normal expands, sends waves from about four minutes in and starts researching around six minutes. Hard macros harder, builds three Garrisons, attacks early and gets its Forge up sooner. Bots go after the nearest enemy and help defend allied bases.
 
 ## Development
 

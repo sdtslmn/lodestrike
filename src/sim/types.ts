@@ -2,7 +2,10 @@ import type { Pathfinder } from './pathfinding';
 import type { SpatialGrid } from './spatial';
 
 export type UnitType = 'harvester' | 'trooper' | 'warden' | 'lancer';
-export type BuildingType = 'core' | 'habitat' | 'garrison' | 'turret';
+export type BuildingType = 'core' | 'habitat' | 'garrison' | 'turret' | 'forge';
+export type UpgradeId = 'weapons' | 'armor' | 'structures' | 'barrels' | 'servos' | 'cluster' | 'haul';
+/** A production queue item: a unit to train or an upgrade to research. */
+export type QueueItem = UnitType | UpgradeId;
 export type EntityType = UnitType | BuildingType | 'ore';
 export type Kind = 'unit' | 'building' | 'resource';
 
@@ -75,7 +78,7 @@ export interface Entity {
   built: boolean;
   progress: number;
   hpAcc: number;
-  prod: UnitType[];
+  prod: QueueItem[];
   prodTime: number;
   hasRally: boolean;
   rallyX: number;
@@ -114,6 +117,8 @@ export interface PlayerState {
   startY: number;
   lastAlertTick: number;
   stats: PlayerStats;
+  /** Researched level of each upgrade. */
+  upgrades: Record<UpgradeId, number>;
 }
 
 export interface MapData {
@@ -130,11 +135,11 @@ export interface FogLayer {
 }
 
 export type GameEvent =
-  | { k: 'shot'; weapon: 'bullet' | 'melee' | 'shell' | 'beam'; x1: number; y1: number; x2: number; y2: number; owner: number }
+  | { k: 'shot'; src: number; weapon: 'bullet' | 'melee' | 'shell' | 'beam'; x1: number; y1: number; x2: number; y2: number; owner: number }
   | { k: 'death'; x: number; y: number; owner: number; kind: Kind; size: number }
   | { k: 'msg'; player: number; text: string }
   | { k: 'alert'; player: number; x: number; y: number }
-  | { k: 'done'; player: number; id: number; type: EntityType }
+  | { k: 'done'; player: number; id: number; type: EntityType | UpgradeId }
   | { k: 'eliminated'; player: number };
 
 export interface GameState {
@@ -170,6 +175,7 @@ export type Command =
   | { t: 'hold'; player: number; ids: number[] }
   | { t: 'build'; player: number; id: number; b: BuildingType; tx: number; ty: number; queue?: boolean }
   | { t: 'train'; player: number; id: number; u: UnitType }
+  | { t: 'research'; player: number; id: number; up: UpgradeId }
   | { t: 'cancelTrain'; player: number; id: number; index: number }
   | { t: 'cancelBuilding'; player: number; id: number }
   | { t: 'rally'; player: number; ids: number[]; x: number; y: number; target: number };

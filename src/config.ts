@@ -15,4 +15,4 @@ export const START_WORKERS = 6;
 /** Pathfinding requests the simulation will resolve per tick. Extra requests wait a tick. */
 export const PATH_BUDGET = 40;
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';

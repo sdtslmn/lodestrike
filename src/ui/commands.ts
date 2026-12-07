@@ -1,7 +1,8 @@
 import type { Game } from '../game';
-import { actionIconSvg, iconSvg } from '../render/shapes';
-import { BUILDINGS, UNITS } from '../sim/defs';
+import { actionIconSvg, iconSvg, upgradeIconSvg } from '../render/shapes';
+import { BUILDINGS, UNITS, UPGRADES } from '../sim/defs';
 import { hasBuilt } from '../sim/orders';
+import { itemCost, level, researching } from '../sim/stats';
 import type { BuildingType, Entity, UnitType } from '../sim/types';
 
 export interface CmdButton {
@@ -13,6 +14,8 @@ export interface CmdButton {
   supply?: number;
   enabled: boolean;
   active?: boolean;
+  /** Upgrade levels: filled pips for levels researched. */
+  pips?: { have: number; max: number };
   run: () => void;
 }
 
@@ -56,7 +59,7 @@ export function getCommands(game: Game): CmdButton[] {
         { key: 'C', label: 'Return', icon: actionIconSvg('return'), tip: 'Return carried ore to the nearest Command Core.',
           enabled: workers.some((w) => w.carrying > 0), run: () => game.issue({ t: 'return', player: p, ids }) },
       );
-      for (const b of ['core', 'habitat', 'garrison', 'turret'] as BuildingType[]) {
+      for (const b of ['core', 'habitat', 'garrison', 'turret', 'forge'] as BuildingType[]) {
         const def = BUILDINGS[b];
         const reqOk = !def.requires || hasBuilt(game.state, p, def.requires);
         btns.push({
@@ -95,11 +98,31 @@ export function getCommands(game: Game): CmdButton[] {
       },
     });
   }
+  for (const id of def.researches) {
+    const up = UPGRADES[id];
+    const lv = level(game.state, p, id);
+    const maxed = lv >= up.levels;
+    const busy = researching(game.state, p, id);
+    const cost = maxed ? undefined : itemCost(game.state, p, id);
+    const label = up.levels > 1 ? `${up.name} ${Math.min(up.levels, lv + 1)}` : up.name;
+    const state = maxed ? ' Fully researched.' : busy ? ' Researching now.' : up.levels > 1 ? ` Level ${lv} of ${up.levels}.` : '';
+    btns.push({
+      key: up.hotkey, label, icon: upgradeIconSvg(id), cost, tip: `${up.desc}${state}`,
+      enabled: !maxed && !busy && cost !== undefined && me.ore >= cost,
+      pips: up.levels > 1 ? { have: lv, max: up.levels } : maxed ? { have: 1, max: 1 } : undefined,
+      run: () => {
+        const target = same.reduce((a, b) => (b.prod.length < a.prod.length ? b : a), same[0]!);
+        game.issue({ t: 'research', player: p, id: target.id, up: id });
+      },
+    });
+  }
   if (def.trains.length) {
+    btns.push({ key: 'Y', label: 'Rally', icon: actionIconSvg('move'), tip: 'Set where new units go. Right-click also sets the rally point.', enabled: true,
+      active: view.mode?.k === 'target' && view.mode.cmd === 'rally', run: () => (view.mode = { k: 'target', cmd: 'rally' }) });
+  }
+  if (def.trains.length || def.researches.length) {
     btns.push(
-      { key: 'Y', label: 'Rally', icon: actionIconSvg('move'), tip: 'Set where new units go. Right-click also sets the rally point.', enabled: true,
-        active: view.mode?.k === 'target' && view.mode.cmd === 'rally', run: () => (view.mode = { k: 'target', cmd: 'rally' }) },
-      { key: 'X', label: 'Cancel', icon: actionIconSvg('cancel'), tip: 'Cancel the last unit in the queue (full refund).',
+      { key: 'X', label: 'Cancel', icon: actionIconSvg('cancel'), tip: 'Cancel the last item in the queue (full refund).',
         enabled: same.some((b) => b.prod.length > 0),
         run: () => {
           const b = same.find((s) => s.prod.length > 0);

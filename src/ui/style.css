@@ -179,3 +179,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .llog .sys { color: var(--dim); font-style: italic; }
 .lchat input { padding: 6px 8px; background: #0c1015; color: var(--text); border: 1px solid var(--edge-hi); border-radius: 5px; font: inherit; }
 .scroll { overflow-x: auto; }
+
+/* ---- v0.3: upgrades ---- */
+.cmd .pips { position: absolute; bottom: 3px; left: 0; right: 0; display: flex; justify-content: center; gap: 3px; }
+.cmd .pips i { width: 7px; height: 4px; border-radius: 1px; background: #3a4450; border: 1px solid #0b0e12; }
+.cmd .pips i.on { background: #f2c12e; }
+.bonus { color: #3fcf6a; font-weight: 600; }
