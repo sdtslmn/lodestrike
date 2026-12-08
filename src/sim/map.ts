@@ -1,6 +1,6 @@
 import { ORE_EXPANSION, ORE_MAIN } from './defs';
 import { Rng } from './rng';
-import { T_GROUND, T_GROUND2, T_ROCK, T_SAND, T_WATER, type MapData } from './types';
+import { T_GROUND, T_GROUND2, T_ROCK, T_SAND, T_WATER, type MapData, type MapType } from './types';
 
 export interface Spot {
   tx: number;
@@ -29,6 +29,35 @@ interface Site {
 
 const CORE_W = 4;
 const CORE_H = 3;
+
+export interface MapStyle {
+  name: string;
+  desc: string;
+}
+
+export const MAP_TYPES: Record<MapType, MapStyle> = {
+  frontier: { name: 'Frontier', desc: 'Mixed ground with lakes and rock outcrops.' },
+  plains: { name: 'Open Plains', desc: 'Wide open ground. Big armies and flanks.' },
+  rivers: { name: 'Twin Rivers', desc: 'Two rivers split the map. Cross at the fords or the middle.' },
+  canyons: { name: 'Canyons', desc: 'Rock walls and narrow passes. Easy to defend.' },
+  crater: { name: 'Crater Lake', desc: 'A great lake fills the middle. Fight around the rim.' },
+};
+
+export const MAP_IDS = Object.keys(MAP_TYPES) as MapType[];
+
+interface Thresholds {
+  water: number;
+  sand: number;
+  rock: number;
+}
+
+const THRESHOLDS: Record<MapType, Thresholds> = {
+  frontier: { water: 0.3, sand: 0.35, rock: 0.69 },
+  plains: { water: 0.15, sand: 0.2, rock: 0.8 },
+  rivers: { water: 0.12, sand: 0.17, rock: 0.77 },
+  canyons: { water: 0.13, sand: 0.19, rock: 0.53 },
+  crater: { water: 0.16, sand: 0.21, rock: 0.75 },
+};
 
 /** Map edge length for a player count. Two players get a smaller map. */
 export function mapSizeFor(players: number): number {
@@ -171,7 +200,7 @@ function flood(tiles: Uint8Array, w: number, h: number, sx: number, sy: number):
  * Generate a four-way mirrored map with a main base in every corner and two
  * expansions per quadrant. Corners nobody starts in become extra expansions.
  */
-export function generateMap(seed: number, players = 2): GeneratedMap {
+export function generateMap(seed: number, players = 2, type: MapType = 'frontier'): GeneratedMap {
   const w = mapSizeFor(players);
   const h = w;
   const q = w / 2;
@@ -179,10 +208,56 @@ export function generateMap(seed: number, players = 2): GeneratedMap {
   const n1 = valueNoise(rng, w, h, 14);
   const n2 = valueNoise(rng, w, h, 6);
   const n3 = valueNoise(rng, w, h, 4);
+  const th = THRESHOLDS[type];
   const tiles = new Uint8Array(w * h);
   for (let i = 0; i < tiles.length; i++) {
     const n = 0.62 * n1[i]! + 0.38 * n2[i]!;
-    tiles[i] = n < 0.3 ? T_WATER : n < 0.35 ? T_SAND : n > 0.69 ? T_ROCK : n3[i]! > 0.64 ? T_GROUND2 : T_GROUND;
+    tiles[i] = n < th.water ? T_WATER : n < th.sand ? T_SAND : n > th.rock ? T_ROCK : n3[i]! > 0.64 ? T_GROUND2 : T_GROUND;
+  }
+
+  // Map-type features, drawn in the top-left quadrant only.
+  const set = (x: number, y: number, t: number): void => {
+    if (x >= 0 && y >= 0 && x < q && y < q) tiles[y * w + x] = t;
+  };
+  // Points in the top-left quadrant that must be reachable from the main base.
+  const hubs: [number, number][] = [];
+  if (type === 'rivers') {
+    const ford = Math.round(q * 0.45);
+    for (let i = 0; i < q; i++) {
+      for (const k of [q - 2, q - 1]) {
+        set(k, i, T_WATER);
+        set(i, k, T_WATER);
+      }
+      if (i < q - 2) {
+        if (isWalkTile(tiles[i * w + q - 3]!)) set(q - 3, i, T_SAND);
+        if (isWalkTile(tiles[(q - 3) * w + i]!)) set(i, q - 3, T_SAND);
+      }
+    }
+    for (let d = -1; d <= 1; d++) {
+      for (const k of [q - 3, q - 2, q - 1]) {
+        set(k, ford + d, T_SAND);
+        set(ford + d, k, T_SAND);
+      }
+    }
+    hubs.push([q - 1, ford], [ford, q - 1]);
+  } else if (type === 'crater') {
+    const r = q * 0.42;
+    for (let y = 0; y < q; y++) {
+      for (let x = 0; x < q; x++) {
+        const dx = x + 0.5 - q;
+        const dy = y + 0.5 - q;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < r) set(x, y, T_WATER);
+        else if (d < r + 2) set(x, y, T_SAND);
+      }
+    }
+    const edge = Math.round(q * 0.3);
+    hubs.push([q - 1, edge], [edge, q - 1]);
+  } else if (type === 'plains') {
+    const edge = Math.round(q * 0.4);
+    hubs.push([q - 1, edge], [edge, q - 1]);
+  } else if (type === 'canyons') {
+    hubs.push([q - 1, Math.round(q * 0.42)]);
   }
 
   const sites = quadrantSites(q);
@@ -190,10 +265,14 @@ export function generateMap(seed: number, players = 2): GeneratedMap {
   // Work on the top-left quadrant only; mirroring makes the rest.
   for (const s of sites) {
     const [cx, cy] = center(s);
-    clearCircle(tiles, w, h, cx, cy, 9);
+    clearCircle(tiles, w, h, cx, cy, type === 'canyons' ? 8 : 9);
     for (const p of orePatches(s)) clearCircle(tiles, w, h, p.tx + 0.5, p.ty + 0.5, 1.5);
   }
-  clearCircle(tiles, w, h, q, q, 3);
+  if (type !== 'crater') {
+    clearCircle(tiles, w, h, q, q, type === 'rivers' ? 4 : 3);
+    hubs.push([q - 1, q - 1]);
+  }
+  for (const [hx, hy] of hubs) clearCircle(tiles, w, h, hx + 0.5, hy + 0.5, 1.5);
   mirrorQuadrants(tiles, w, h);
 
   const main = sites[0]!;
@@ -210,9 +289,11 @@ export function generateMap(seed: number, players = 2): GeneratedMap {
         changed = true;
       }
     }
-    if (!reach[(q - 1) * w + q - 1]) {
-      carveLine(tiles, w, h, mx, my, q - 1, q - 1);
-      changed = true;
+    for (const [hx, hy] of hubs) {
+      if (!reach[hy * w + hx]) {
+        carveLine(tiles, w, h, mx, my, hx, hy);
+        changed = true;
+      }
     }
     if (!changed) break;
     mirrorQuadrants(tiles, w, h);

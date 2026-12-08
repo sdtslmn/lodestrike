@@ -1,4 +1,4 @@
-import { updateBuilding } from './buildings';
+import { updateBuilding, updateVitals } from './buildings';
 import { applyCommand } from './commands';
 import { updateFog } from './fog';
 import { movementSystem } from './movement';
@@ -30,10 +30,11 @@ export function step(state: GameState, commands: readonly Command[]): void {
   for (const e of state.entities.values()) if (e.kind === 'unit' && !e.dead) units.push(e);
   for (const e of units) if (!e.dead) updateUnit(state, e);
   resolveHits(state);
+  updateVitals(state);
 
   movementSystem(state, units);
 
-  // Remove the dead. Harvesters that die with unplaced build orders get a refund.
+  // Remove the dead. Workers that die with unplaced build orders get a refund.
   const dead: Entity[] = [];
   for (const e of state.entities.values()) if (e.dead) dead.push(e);
   for (const e of dead) {

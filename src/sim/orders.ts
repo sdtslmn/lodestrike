@@ -1,11 +1,11 @@
 import { SUB } from '../config';
-import { BUILDINGS, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType } from './defs';
-import { buildingArmor, carryAmount, unitArmor, unitDamage, unitRange, unitSplash } from './stats';
+import { BUILDINGS, FACTIONS, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType, isWorker } from './defs';
+import { buildingArmor, carryAmount, shieldArmor, unitArmor, unitDamage, unitRange, unitSplash } from './stats';
 import { dist, gap, rectDist, rectDistRaw } from './math';
 import type { Entity, GameState, Order, UnitType } from './types';
 import {
-  addBuilding, approachPoint, approachRect, canPlace, entityVisibleTo, findResourceNear,
-  isHostile, isMinerActive, nearestDropoff, nearestPassable, pushMessage, tileAt,
+  addBuilding, advanceConstruction, approachPoint, approachRect, canPlace, entityVisibleTo, findResourceNear,
+  isHostile, isMinerActive, nearestDropoff, nearestPassable, pushMessage, repairStep, tileAt,
 } from './world';
 
 const scratch: Entity[] = [];
@@ -56,6 +56,7 @@ export function clearOrders(state: GameState, e: Entity): void {
   e.target = 0;
   e.phase = 0;
   e.chasing = false;
+  e.groupSpeed = 0;
   stopMoving(e);
 }
 
@@ -78,6 +79,7 @@ export function nextOrder(state: GameState, e: Entity): void {
   stopMoving(e);
   if (e.order) startOrder(state, e);
   else {
+    e.groupSpeed = 0;
     e.homeX = e.x;
     e.homeY = e.y;
   }
@@ -103,6 +105,7 @@ function startOrder(state: GameState, e: Entity): void {
       break;
     case 'build':
     case 'hold':
+    case 'repair':
       stopMoving(e);
       break;
   }
@@ -116,8 +119,8 @@ export function validTarget(state: GameState, e: Entity, t: Entity | undefined):
 }
 
 function targetPriority(t: Entity): number {
-  if (t.kind === 'unit') return t.type === 'harvester' ? 1 : 0;
-  if (t.type === 'turret' && t.built) return 0;
+  if (t.kind === 'unit') return isWorker(t.type) ? 1 : 0;
+  if (t.built && isBuildingType(t.type) && BUILDINGS[t.type].damage > 0) return 0;
   return 2;
 }
 
@@ -159,7 +162,18 @@ function applyDamage(state: GameState, srcId: number, srcOwner: number, t: Entit
   let armor = 0;
   if (t.kind === 'unit') armor = unitArmor(state, t);
   else if (isBuildingType(t.type) && t.built) armor = buildingArmor(state, t);
-  t.hp -= Math.max(1, amount - armor);
+  if (t.shield > 0) {
+    // Shields soak the hit first (with their own armor); the rest carries over to the hull.
+    const hit = Math.max(1, amount - shieldArmor(state, t));
+    if (hit <= t.shield) t.shield -= hit;
+    else {
+      const over = hit - t.shield;
+      t.shield = 0;
+      t.hp -= Math.max(0, over - armor);
+    }
+  } else {
+    t.hp -= Math.max(1, amount - armor);
+  }
   t.lastHit = state.tick;
   const owner = state.players[t.owner];
   if (owner && state.tick - owner.lastAlertTick > 20 * 15) {
@@ -182,14 +196,14 @@ function applyDamage(state: GameState, srcId: number, srcOwner: number, t: Entit
     return;
   }
   // Retaliation: idle combat units (and idle neighbours) respond to the attacker.
-  if (t.kind === 'unit' && t.type !== 'harvester' && !t.order && !t.target) {
+  if (t.kind === 'unit' && !isWorker(t.type) && !t.order && !t.target) {
     t.target = srcId;
     t.homeX = t.x;
     t.homeY = t.y;
   }
   state.spatial.query(t.x, t.y, 6 * SUB, scratch);
   for (const a of scratch) {
-    if (a.dead || a.owner !== t.owner || a.kind !== 'unit' || a.type === 'harvester') continue;
+    if (a.dead || a.owner !== t.owner || a.kind !== 'unit' || isWorker(a.type)) continue;
     if (a.order || a.target) continue;
     if (dist(a.x, a.y, t.x, t.y) > 6 * SUB) continue;
     a.target = srcId;
@@ -272,11 +286,14 @@ export function updateUnit(state: GameState, e: Entity): void {
     case 'build':
       build(state, e, o);
       return;
+    case 'repair':
+      repair(state, e, o);
+      return;
   }
 }
 
 function idle(state: GameState, e: Entity): void {
-  if (e.type === 'harvester') {
+  if (isWorker(e.type)) {
     if (e.moving && !e.order) stopMoving(e);
     return;
   }
@@ -351,7 +368,7 @@ function hold(state: GameState, e: Entity): void {
 // ---------------------------------------------------------------- economy
 
 function gather(state: GameState, e: Entity): void {
-  if (e.type !== 'harvester') {
+  if (!isWorker(e.type)) {
     nextOrder(state, e);
     return;
   }
@@ -443,7 +460,7 @@ function deliver(state: GameState, e: Entity): boolean {
 }
 
 function returnCargo(state: GameState, e: Entity): void {
-  if (e.type !== 'harvester') {
+  if (!isWorker(e.type)) {
     nextOrder(state, e);
     return;
   }
@@ -479,12 +496,54 @@ function build(state: GameState, e: Entity, o: Extract<Order, { k: 'build' }>): 
     const b = addBuilding(state, o.b, e.owner, o.tx, o.ty, false);
     o.paid = false;
     state.players[e.owner]!.stats.buildingsBuilt++;
+    const mode = FACTIONS[def.faction].build;
+    if (mode === 'consume') {
+      // Horde: the Crawler becomes the building. No death effect, no loss in the stats.
+      e.dead = true;
+      e.order = null;
+      pushUnitsOut(state, b);
+      return;
+    }
     pushUnitsOut(state, b);
+    if (mode === 'stay') {
+      // Directorate: the Rig stays and builds until the structure is done.
+      e.order = { k: 'repair', target: b.id };
+      e.phase = 0;
+      return;
+    }
     nextOrder(state, e);
     return;
   }
   if (!e.moving) {
     const p = approachRect(state, o.tx, o.ty, def.w, def.h, e.x, e.y);
+    requestPath(e, p.x, p.y);
+  }
+}
+
+/** Finish an unbuilt structure or repair a damaged one (Directorate Rigs). */
+function repair(state: GameState, e: Entity, o: Extract<Order, { k: 'repair' }>): void {
+  const b = state.entities.get(o.target);
+  if (!b || b.dead || b.owner !== e.owner || b.kind !== 'building' || (b.built && b.hp >= b.maxHp)) {
+    e.phase = 0;
+    nextOrder(state, e);
+    return;
+  }
+  if (rectDist(b, e.x, e.y) - e.r <= INTERACT + SUB / 2) {
+    if (e.moving) stopMoving(e);
+    e.phase = 1;
+    if (!b.built) {
+      // One Rig at a time advances construction.
+      if (b.workTick === state.tick) return;
+      b.workTick = state.tick;
+      advanceConstruction(state, b);
+    } else {
+      repairStep(b);
+    }
+    return;
+  }
+  e.phase = 0;
+  if (!e.moving) {
+    const p = approachPoint(state, b, e.x, e.y);
     requestPath(e, p.x, p.y);
   }
 }

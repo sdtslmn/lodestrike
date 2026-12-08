@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Lodestrike: a real-time strategy game that runs in the browser." />
-    <title>Lodestrike</title>
+    <meta name="description" content="Riftclash: a real-time strategy game with three different factions that runs in the browser." />
+    <title>Riftclash</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpolygon points='20,3 30,15 27,36 13,36 10,15' fill='%234fe3ff' stroke='%230d3b47' stroke-width='2'/%3E%3C/svg%3E" />
   </head>
   <body>
@@ -34,8 +34,8 @@
 
     <div id="menu" class="overlay">
       <div class="card">
-        <h1>LODESTRIKE</h1>
-        <p class="tag">Mine the ore. Build the army. Break their base.</p>
+        <h1>RIFTCLASH</h1>
+        <p class="tag">Three factions. One rift. Break their base.</p>
         <div class="opt">
           <label for="player-name">Your name</label>
           <input id="player-name" maxlength="20" />
@@ -48,13 +48,15 @@
         <p id="menu-status" class="status"></p>
         <details>
           <summary>How to play</summary>
-          <p class="howto">You start with a Command Core and six Harvesters that mine ore on their own.
-            Train more Harvesters, build Habitats for supply, then a Garrison to train Troopers, Wardens and Lancers.
-            Destroy every enemy structure to win. Up to four players, any mix of humans and bots, in free-for-all or teams.
-            Online games use a room code: the host shares it, rivals type it in.</p>
+          <p class="howto">Pick a faction. You start with a main base and six workers that mine ore on their own.
+            Train more workers, add supply, then a production building for your army. The three factions play differently:
+            the Directorate builds with Rigs that stay on site and heal near base, the Horde turns its Crawlers into buildings and
+            patches itself up, and the Synod warps buildings in and hides behind recharging shields.
+            Destroy every enemy structure to win. Up to four players, any mix of humans and bots, in free-for-all or teams,
+            on five map types. Online games use a room code: the host shares it, rivals type it in.</p>
           <div id="controls-main"></div>
         </details>
-        <div class="foot"><span id="version"></span> · <a href="https://github.com/sdtslmn/lodestrike" target="_blank" rel="noopener">GitHub</a></div>
+        <div class="foot"><span id="version"></span> · <a href="https://github.com/sdtslmn/riftclash" target="_blank" rel="noopener">GitHub</a></div>
       </div>
     </div>
 
@@ -69,9 +71,16 @@
           <span>Quick setup</span><button data-preset="1v1">1v1</button><button data-preset="2v2">2v2</button><button data-preset="ffa3">FFA 3</button><button data-preset="ffa4">FFA 4</button>
         </div>
         <table class="slots"><tbody id="slots"></tbody></table>
-        <div class="opt">
-          <label for="lobby-seed">Map seed</label>
-          <div class="seedrow"><input id="lobby-seed" type="number" min="0" /><button id="lobby-reseed">Random</button></div>
+        <div id="factions" class="factions"></div>
+        <div class="mapbox">
+          <canvas id="map-preview" width="128" height="128"></canvas>
+          <div class="mapopts">
+            <label>Map</label>
+            <div class="seg wrap" id="lobby-map"></div>
+            <p id="map-desc" class="hint"></p>
+            <label for="lobby-seed">Map seed</label>
+            <div class="seedrow"><input id="lobby-seed" type="number" min="0" /><button id="lobby-reseed">Random</button></div>
+          </div>
         </div>
         <div class="opt">
           <label>Game speed</label>

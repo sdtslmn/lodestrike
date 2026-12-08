@@ -1,10 +1,11 @@
 import { Application, CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { SUB, TILE_PX } from '../config';
-import { BUILDINGS } from '../sim/defs';
+import { BUILDINGS, isWorker } from '../sim/defs';
 import type { BuildingType, Entity, EntityType, GameEvent, GameState } from '../sim/types';
 import { entityExploredBy, entityVisibleTo } from '../sim/world';
 import type { ViewState } from '../view';
 import type { Camera } from './camera';
+import { initIcons } from './icons';
 import { PLAYER_COLORS, drawBuilding, drawOre, drawTurretBarrel, shade } from './shapes';
 import { buildUnitSprite, type UnitSprite } from './sprites';
 import { TERRAIN_RES, bakeTerrain } from './terrain';
@@ -35,7 +36,7 @@ interface View {
 }
 
 interface Fx {
-  k: 'bullet' | 'melee' | 'shell' | 'beam' | 'death' | 'bigdeath' | 'marker';
+  k: 'bullet' | 'melee' | 'shell' | 'beam' | 'flame' | 'death' | 'bigdeath' | 'marker';
   x1: number;
   y1: number;
   x2: number;
@@ -83,6 +84,7 @@ export class Renderer {
       preference: 'webgl',
     });
     parent.appendChild(this.app.canvas);
+    initIcons(this.app.renderer);
     this.app.stage.eventMode = 'none';
     this.app.stage.interactiveChildren = false;
     this.world.addChild(this.grid, this.decals, this.ground, this.entityLayer, this.bars, this.fx);
@@ -149,10 +151,12 @@ export class Renderer {
         if (!seen(ev.x1, ev.y1) && !seen(ev.x2, ev.y2)) continue;
         const shooter = this.views.get(ev.src);
         if (shooter) shooter.fireT = now;
-        const dur = ev.weapon === 'shell' ? 380 : ev.weapon === 'melee' ? 160 : ev.weapon === 'beam' ? 140 : 90;
+        const dur = ev.weapon === 'shell' ? 380 : ev.weapon === 'melee' ? 160 : ev.weapon === 'beam' ? 140 : ev.weapon === 'flame' ? 260 : 90;
+        // Synod beams glow cyan; other factions' turrets fire a warmer beam.
+        const synod = ev.owner >= 0 && state.players[ev.owner]?.faction === 'synod';
         this.effects.push({
           k: ev.weapon, x1: px(ev.x1), y1: px(ev.y1), x2: px(ev.x2), y2: px(ev.y2), t0: now, dur,
-          color: ev.weapon === 'beam' ? 0x7fe8ff : ev.weapon === 'shell' ? 0xffa040 : 0xffe28a, size: 0,
+          color: ev.weapon === 'beam' ? (synod ? 0x7fe8ff : 0xffd27a) : ev.weapon === 'shell' ? 0xffa040 : ev.weapon === 'flame' ? 0xff7a1a : 0xffe28a, size: 0,
         });
       } else if (ev.k === 'death') {
         if (!seen(ev.x, ev.y)) continue;
@@ -219,6 +223,11 @@ export class Renderer {
       const isSel = selected.has(e.id);
       if (isSel || e.id === view.hover) this.drawSelection(state, e, x, y, isSel ? 1 : 0.45);
       const recentlyHit = state.tick - e.lastHit < 100;
+      // Shield shimmer while a Synod shield is soaking hits.
+      if (e.maxShield > 0 && e.shield > 0 && state.tick - e.lastHit < 6) {
+        const rr = e.kind === 'unit' ? px(e.r) + 5 : (Math.max(e.w, e.h) * TILE_PX) / 2 + 4;
+        this.ground.circle(x, y, rr).stroke({ width: 2, color: 0x7fe8ff, alpha: 0.6 * (1 - (state.tick - e.lastHit) / 6) });
+      }
       if (e.kind !== 'resource' && (isSel || e.id === view.hover || recentlyHit || (e.kind === 'building' && !e.built))) {
         this.drawBars(e, x, y);
       }
@@ -264,9 +273,9 @@ export class Renderer {
       // drawn by the sprite
     } else if (e.kind === 'building') {
       drawBuilding(body, e.type, color, e.w * TILE_PX, e.h * TILE_PX, e.built);
-      if (e.type === 'turret') {
+      if (BUILDINGS[e.type as BuildingType].damage > 0) {
         extra = new Graphics();
-        drawTurretBarrel(extra, color, 22);
+        drawTurretBarrel(extra, color, 22, e.type);
         root.addChild(extra);
       }
     } else {
@@ -321,7 +330,8 @@ export class Renderer {
         const k = Math.max(0, 1 - (now - v.fireT) / (sp.swing ? 260 : 140));
         if (sp.swing) sp.weapon.rotation = -1.1 * Math.sin(k * Math.PI);
         else sp.weapon.x = -sp.recoil * k;
-        if (e.type === 'harvester' && e.order?.k === 'gather' && e.phase === 1) sp.weapon.x = Math.sin(now / 45) * sp.recoil;
+        // Workers dig while mining and while building or repairing.
+        if ((e.order?.k === 'gather' || e.order?.k === 'repair') && e.phase === 1 && isWorker(e.type)) sp.weapon.x = Math.sin(now / 45) * sp.recoil;
       }
       if (sp.flash) sp.flash.visible = now - v.fireT < 70;
       // Brief flash when hit.
@@ -368,6 +378,11 @@ export class Renderer {
     const col = f > 0.6 ? 0x4dd96b : f > 0.3 ? 0xf0c040 : 0xf05040;
     this.bars.rect(x - w / 2 - 1, top - 1, w + 2, 6).fill({ color: 0x000000, alpha: 0.75 });
     this.bars.rect(x - w / 2, top, w * f, 4).fill(col);
+    if (e.maxShield > 0) {
+      const sf = Math.max(0, e.shield / e.maxShield);
+      this.bars.rect(x - w / 2 - 1, top - 5, w + 2, 5).fill({ color: 0x000000, alpha: 0.75 });
+      this.bars.rect(x - w / 2, top - 4, w * sf, 3).fill(0x7fe8ff);
+    }
     if (e.kind === 'building' && !e.built && e.owner === this.player) {
       const p = e.progress / BUILDINGS[e.type as BuildingType].time;
       this.bars.rect(x - w / 2 - 1, top + 6, w + 2, 5).fill({ color: 0x000000, alpha: 0.75 });
@@ -418,6 +433,16 @@ export class Renderer {
         case 'melee':
           g.circle(f.x2 + (f.x1 - f.x2) * 0.3, f.y2 + (f.y1 - f.y2) * 0.3, 3 + 6 * t).stroke({ width: 2, color: 0xffd080, alpha: 1 - t });
           break;
+        case 'flame': {
+          // A tongue of fire from the nozzle to the target, then a burst of embers.
+          for (let i = 0; i < 5; i++) {
+            const k = (i + 1) / 5;
+            const wob = Math.sin(now / 40 + i * 1.7) * 4 * k;
+            g.circle(f.x1 + (f.x2 - f.x1) * k - wob * 0.3, f.y1 + (f.y2 - f.y1) * k + wob, 3 + 6 * k).fill({ color: i < 2 ? 0xffe08a : f.color, alpha: (1 - t) * 0.7 });
+          }
+          g.circle(f.x2, f.y2, 8 + 14 * t).fill({ color: 0xff5a1a, alpha: 0.35 * (1 - t) });
+          break;
+        }
         case 'shell': {
           const travel = Math.min(1, t / 0.55);
           if (t < 0.55) {
@@ -480,6 +505,15 @@ export class Renderer {
       if (def.range > 0) {
         g.circle((p.tx + def.w / 2) * TILE_PX, (p.ty + def.h / 2) * TILE_PX, px(def.range) + def.w * TILE_PX / 2)
           .stroke({ width: 1, color: col, alpha: 0.5 });
+      }
+      // Synod: show the power fields of finished Conduits (and of the one being placed).
+      if (def.needsPower || def.power > 0) {
+        for (const e of state.entities.values()) {
+          if (e.dead || e.owner !== this.player || !e.built || e.kind !== 'building') continue;
+          const r = BUILDINGS[e.type as BuildingType].power;
+          if (r > 0) g.circle(px(e.x), px(e.y), px(r)).fill({ color: 0x7fe8ff, alpha: 0.07 }).stroke({ width: 1.5, color: 0x7fe8ff, alpha: 0.5 });
+        }
+        if (def.power > 0) g.circle((p.tx + def.w / 2) * TILE_PX, (p.ty + def.h / 2) * TILE_PX, px(def.power)).stroke({ width: 1.5, color: 0x7fe8ff, alpha: 0.35 });
       }
     }
   }

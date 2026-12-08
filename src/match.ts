@@ -1,7 +1,7 @@
 import { AIController, type Difficulty } from './ai/ai';
 import { hashState } from './sim/hash';
 import { step } from './sim/step';
-import type { Command, GameState } from './sim/types';
+import type { Command, FactionId, GameState, MapType } from './sim/types';
 import { createGame } from './sim/world';
 
 export interface PlayerSlot {
@@ -9,6 +9,7 @@ export interface PlayerSlot {
   name: string;
   team: number;
   difficulty: Difficulty;
+  faction: FactionId;
   /** Colour index (the lobby slot the player came from). */
   color: number;
   /** PeerJS id of a human player in an online match. */
@@ -18,6 +19,7 @@ export interface PlayerSlot {
 export interface MatchConfig {
   seed: number;
   speed: number;
+  map: MapType;
   players: PlayerSlot[];
   online: boolean;
   /** Input delay in ticks. 0 for single player. */
@@ -111,7 +113,10 @@ export class Match {
   onHash: (tick: number, hash: number) => void = () => {};
 
   constructor(readonly config: MatchConfig, readonly local: number) {
-    this.state = createGame({ seed: config.seed, teams: config.players.map((p) => p.team) });
+    this.state = createGame({
+      seed: config.seed, map: config.map,
+      teams: config.players.map((p) => p.team), factions: config.players.map((p) => p.faction),
+    });
     const humans: number[] = [];
     config.players.forEach((p, i) => {
       if (p.kind === 'bot') this.bots.set(i, new AIController(i, p.difficulty, config.seed));

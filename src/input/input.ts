@@ -1,10 +1,11 @@
 import { SUB, TILE_PX } from '../config';
 import type { Game } from '../game';
-import { BUILDINGS } from '../sim/defs';
+import { BUILDINGS, FACTIONS, isWorker } from '../sim/defs';
 import { rectDistRaw } from '../sim/math';
 import type { BuildingType, Entity } from '../sim/types';
 import { canPlace, entityExploredBy, entityVisibleTo, isHostile } from '../sim/world';
 import { getCommands } from '../ui/commands';
+import type { TargetCmd } from '../view';
 
 const EDGE = 14;
 const EDGE_SPEED = 900; // screen px per second
@@ -335,8 +336,19 @@ export class Input {
       this.onMarker(wx, wy, 0x4fe3ff);
       return;
     }
-    if (target && target.owner === p && target.type === 'core' && target.built) {
-      const carriers = units.filter((u) => u.type === 'harvester' && u.carrying > 0).map((u) => u.id);
+    // Directorate Rigs: right-click an unfinished or damaged own structure to work on it.
+    if (target && target.owner === p && target.kind === 'building' && (!target.built || target.hp < target.maxHp)) {
+      const fixers = units.filter((u) => isWorker(u.type) && FACTIONS[g.state.players[p]!.faction].repair).map((u) => u.id);
+      if (fixers.length) {
+        g.issue({ t: 'repair', player: p, ids: fixers, target: target.id, queue });
+        const rest = ids.filter((id) => !fixers.includes(id));
+        if (rest.length) g.issue({ t: 'move', player: p, ids: rest, x, y, queue });
+        this.onMarker(wx, wy, 0xf0b429);
+        return;
+      }
+    }
+    if (target && target.owner === p && target.kind === 'building' && BUILDINGS[target.type as BuildingType].dropoff && target.built) {
+      const carriers = units.filter((u) => isWorker(u.type) && u.carrying > 0).map((u) => u.id);
       if (carriers.length) g.issue({ t: 'return', player: p, ids: carriers, queue });
       const rest = ids.filter((id) => !carriers.includes(id));
       if (rest.length) g.issue({ t: 'move', player: p, ids: rest, x, y, queue });
@@ -348,7 +360,7 @@ export class Input {
   }
 
   /** Issue a targeted command at a world-pixel position (also used by the minimap). */
-  targetCommand(cmd: 'attackMove' | 'move' | 'rally' | 'gather', wx: number, wy: number, queue: boolean, allowEntity = true): void {
+  targetCommand(cmd: TargetCmd, wx: number, wy: number, queue: boolean, allowEntity = true): void {
     const g = this.game!;
     const p = g.view.player;
     const sel = this.ownSelected();
@@ -366,6 +378,12 @@ export class Input {
     if (cmd === 'gather') {
       if (target?.kind === 'resource') g.issue({ t: 'gather', player: p, ids, target: target.id, queue });
       this.onMarker(wx, wy, 0x4fe3ff);
+      return;
+    }
+    if (cmd === 'repair') {
+      if (target && target.owner === p && target.kind === 'building') g.issue({ t: 'repair', player: p, ids, target: target.id, queue });
+      else this.onMessage('Pick one of your structures to repair');
+      this.onMarker(wx, wy, 0xf0b429);
       return;
     }
     if (cmd === 'attackMove') {
@@ -396,7 +414,7 @@ export class Input {
       this.onMessage("Can't build there");
       return;
     }
-    const workers = this.ownSelected().filter((e) => e.type === 'harvester');
+    const workers = this.ownSelected().filter((e) => isWorker(e.type));
     if (!workers.length) {
       g.view.mode = null;
       return;
@@ -458,7 +476,7 @@ export class Input {
     }
     if (e.key === 'F2') {
       e.preventDefault();
-      const army = [...g.state.entities.values()].filter((u) => !u.dead && u.owner === g.view.player && u.kind === 'unit' && u.type !== 'harvester');
+      const army = [...g.state.entities.values()].filter((u) => !u.dead && u.owner === g.view.player && u.kind === 'unit' && !isWorker(u.type));
       g.view.selection = army.map((u) => u.id);
       return;
     }
@@ -469,7 +487,7 @@ export class Input {
     }
     if (e.key === 'Backspace') {
       e.preventDefault();
-      const cores = [...g.state.entities.values()].filter((c) => !c.dead && c.owner === g.view.player && c.type === 'core');
+      const cores = [...g.state.entities.values()].filter((c) => !c.dead && c.owner === g.view.player && c.kind === 'building' && BUILDINGS[c.type as BuildingType].main);
       if (cores.length) {
         const c = cores[this.coreCycle++ % cores.length]!;
         g.view.selection = [c.id];
@@ -523,7 +541,7 @@ export class Input {
 
   private selectIdleWorker(): void {
     const g = this.game!;
-    const idle = [...g.state.entities.values()].filter((e) => !e.dead && e.owner === g.view.player && e.type === 'harvester' && !e.order);
+    const idle = [...g.state.entities.values()].filter((e) => !e.dead && e.owner === g.view.player && isWorker(e.type) && !e.order);
     if (!idle.length) return;
     const cur = g.view.selection.length === 1 ? g.view.selection[0] : 0;
     const i = idle.findIndex((w) => w.id === cur);

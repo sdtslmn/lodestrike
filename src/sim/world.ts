@@ -1,11 +1,11 @@
 import { MAX_SUPPLY, START_ORE, START_WORKERS, SUB } from '../config';
-import { BUILDINGS, UNITS, isBuildingType, isUnitType } from './defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADE_IDS, isBuildingType, isUnitType } from './defs';
 import { generateMap } from './map';
 import { dist2, rectDist } from './math';
 import { Pathfinder } from './pathfinding';
 import { rngNext } from './rng';
 import { SpatialGrid } from './spatial';
-import type { BuildingType, Entity, EntityType, GameState, Kind, PlayerState, UnitType } from './types';
+import type { BuildingType, Entity, EntityType, FactionId, GameState, Kind, MapType, PlayerState, UnitType, UpgradeId } from './types';
 import { NEUTRAL } from './types';
 import { updateFog } from './fog';
 
@@ -16,11 +16,11 @@ export function kindOf(type: EntityType): Kind {
 
 function blankEntity(id: number, type: EntityType, owner: number, x: number, y: number): Entity {
   return {
-    id, type, kind: kindOf(type), owner, x, y, px: x, py: y, r: 0, hp: 1, maxHp: 1, dead: false,
+    id, type, kind: kindOf(type), owner, x, y, px: x, py: y, r: 0, hp: 1, maxHp: 1, shield: 0, maxShield: 0, dead: false,
     order: null, queue: [], path: [], pathIdx: 0, pathExact: false, goalX: x, goalY: y,
     needPath: false, moving: false, arrived: false, chasing: false, bestDist: 0, stuck: 0, repaths: 0,
-    target: 0, cooldown: 0, homeX: x, homeY: y, phase: 0, timer: 0, carrying: 0, resId: 0, pushX: 0, pushY: 0,
-    tx: 0, ty: 0, w: 0, h: 0, built: true, progress: 0, hpAcc: 0, prod: [], prodTime: 0,
+    target: 0, cooldown: 0, homeX: x, homeY: y, phase: 0, timer: 0, carrying: 0, resId: 0, pushX: 0, pushY: 0, groupSpeed: 0,
+    tx: 0, ty: 0, w: 0, h: 0, built: true, progress: 0, hpAcc: 0, workTick: -1, prod: [], prodTime: 0,
     hasRally: false, rallyX: 0, rallyY: 0, rallyId: 0, amount: 0, maxAmount: 0, miner: 0, lastHit: -9999,
   };
 }
@@ -30,6 +30,7 @@ export function addUnit(state: GameState, type: UnitType, owner: number, x: numb
   const e = blankEntity(state.nextId++, type, owner, x, y);
   e.r = def.radius;
   e.hp = e.maxHp = def.hp;
+  e.shield = e.maxShield = def.shield;
   state.entities.set(e.id, e);
   return e;
 }
@@ -50,6 +51,8 @@ export function addBuilding(state: GameState, type: BuildingType, owner: number,
   e.h = def.h;
   e.r = (Math.max(def.w, def.h) * SUB) / 2;
   e.maxHp = def.hp;
+  e.maxShield = def.shield;
+  e.shield = built ? def.shield : 0;
   e.built = built;
   e.hp = built ? def.hp : Math.max(1, Math.floor(def.hp / 10));
   e.progress = built ? def.time : 0;
@@ -213,12 +216,25 @@ export function canPlace(state: GameState, player: number, type: BuildingType, t
     if (e.kind === 'unit' && e.owner !== player && e.x > x0 - e.r && e.x < x1 + e.r && e.y > y0 - e.r && e.y < y1 + e.r) {
       return { ok: false, reason: 'Enemy units in the way' };
     }
-    if (type === 'core' && e.kind === 'resource') {
+    if (def.main && e.kind === 'resource') {
       const cheb = Math.max(tx - (e.tx + 1), e.tx - (tx + def.w), ty - (e.ty + 1), e.ty - (ty + def.h), -1) + 1;
       if (cheb < 3) return { ok: false, reason: 'Too close to ore' };
     }
   }
+  if (def.needsPower && !powered(state, player, x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)) {
+    return { ok: false, reason: 'Needs a Conduit power field' };
+  }
   return { ok: true, reason: '' };
+}
+
+/** True when (x,y) lies inside the power field of one of the player's finished Conduits. */
+export function powered(state: GameState, player: number, x: number, y: number): boolean {
+  for (const e of state.entities.values()) {
+    if (e.dead || e.owner !== player || e.kind !== 'building' || !e.built) continue;
+    const r = BUILDINGS[e.type as BuildingType].power;
+    if (r > 0 && dist2(e.x, e.y, x, y) <= r * r) return true;
+  }
+  return false;
 }
 
 export function nearestDropoff(state: GameState, owner: number, x: number, y: number): Entity | null {
@@ -275,15 +291,49 @@ export function computeSupply(state: GameState, player: number): { used: number;
   return { used, cap: Math.min(MAX_SUPPLY, cap) };
 }
 
+/** One tick of construction: progress and hit points grow together. */
+export function advanceConstruction(state: GameState, e: Entity): void {
+  const def = BUILDINGS[e.type as BuildingType];
+  e.progress++;
+  e.hpAcc += e.maxHp * 9;
+  const denom = def.time * 10;
+  while (e.hpAcc >= denom) {
+    e.hpAcc -= denom;
+    if (e.hp < e.maxHp) e.hp++;
+  }
+  if (e.progress >= def.time) {
+    e.built = true;
+    e.progress = def.time;
+    e.hpAcc = 0;
+    e.shield = e.maxShield;
+    state.events.push({ k: 'done', player: e.owner, id: e.id, type: e.type });
+    pushMessage(state, e.owner, `${def.name} complete`);
+  }
+}
+
+/** One tick of repair by a Rig: half the speed of construction. */
+export function repairStep(e: Entity): void {
+  const def = BUILDINGS[e.type as BuildingType];
+  e.hpAcc += e.maxHp;
+  const denom = def.time * 2;
+  while (e.hpAcc >= denom) {
+    e.hpAcc -= denom;
+    if (e.hp < e.maxHp) e.hp++;
+  }
+  if (e.hp >= e.maxHp) e.hpAcc = 0;
+}
+
 export function pushMessage(state: GameState, player: number, text: string): void {
   state.events.push({ k: 'msg', player, text });
 }
 
-function newPlayer(id: number, team: number): PlayerState {
+function newPlayer(id: number, team: number, faction: FactionId): PlayerState {
+  const upgrades = {} as Record<UpgradeId, number>;
+  for (const u of UPGRADE_IDS) upgrades[u] = 0;
   return {
-    id, team, alive: true, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
+    id, team, faction, alive: true, ore: START_ORE, supplyUsed: 0, supplyCap: 0, startX: 0, startY: 0, lastAlertTick: -9999,
     stats: { oreMined: 0, oreSpent: 0, unitsTrained: 0, unitsLost: 0, buildingsBuilt: 0, buildingsLost: 0, kills: 0 },
-    upgrades: { weapons: 0, armor: 0, structures: 0, barrels: 0, servos: 0, cluster: 0, haul: 0 },
+    upgrades,
   };
 }
 
@@ -291,6 +341,9 @@ export interface GameOptions {
   seed: number;
   /** Team of each player. Length is the player count (2 to 4). Defaults to a 1v1. */
   teams?: number[];
+  /** Faction of each player. Defaults to Directorate. */
+  factions?: FactionId[];
+  map?: MapType;
 }
 
 /** Corner indices: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right. */
@@ -327,16 +380,19 @@ function assignCorners(teams: number[], h: { rng: number }): number[] {
 
 export function createGame(opts: GameOptions): GameState {
   const teams = opts.teams && opts.teams.length >= 2 ? opts.teams.slice(0, 4) : [0, 1];
-  const gen = generateMap(opts.seed, teams.length);
+  const mapType = opts.map ?? 'frontier';
+  const factionOfPlayer = (p: number): FactionId => opts.factions?.[p] ?? 'directorate';
+  const gen = generateMap(opts.seed, teams.length, mapType);
   const { w, h } = gen.map;
   const state: GameState = {
     tick: 0,
     seed: opts.seed,
+    mapType,
     rng: opts.seed | 0,
     map: gen.map,
     entities: new Map(),
     nextId: 1,
-    players: teams.map((t, i) => newPlayer(i, t)),
+    players: teams.map((t, i) => newPlayer(i, t, factionOfPlayer(i))),
     fog: teams.map(() => ({ visible: new Uint8Array(w * h), explored: new Uint8Array(w * h) })),
     occ: new Int32Array(w * h),
     expansions: [...gen.expansions],
@@ -357,7 +413,8 @@ export function createGame(opts: GameOptions): GameState {
   });
   for (let p = 0; p < teams.length; p++) {
     const start = gen.starts[corners[p]!]!;
-    const core = addBuilding(state, 'core', p, start.tx, start.ty, true);
+    const fac = FACTIONS[factionOfPlayer(p)];
+    const core = addBuilding(state, fac.main, p, start.tx, start.ty, true);
     state.players[p]!.startX = core.x;
     state.players[p]!.startY = core.y;
     // Workers spawn on the side facing the ore.
@@ -378,10 +435,10 @@ export function createGame(opts: GameOptions): GameState {
       .sort((a, b) => dist2(a.x, a.y, core.x, core.y) - dist2(b.x, b.y, core.x, core.y) || a.id - b.id);
     for (let i = 0; i < START_WORKERS; i++) {
       const p0 = spawnPoint(state, core, tx, ty);
-      const u = addUnit(state, 'harvester', p, p0.x + ((i % 3) - 1) * 70, p0.y + (Math.floor(i / 3) - 0.5) * 140);
+      const u = addUnit(state, fac.worker, p, p0.x + ((i % 3) - 1) * 70, p0.y + (Math.floor(i / 3) - 0.5) * 140);
       u.homeX = u.x;
       u.homeY = u.y;
-      // Starting harvesters go straight to work, one per deposit.
+      // Starting workers go straight to work, one per deposit.
       const res = patches[i % Math.max(1, patches.length)];
       if (res) {
         u.order = { k: 'gather', target: res.id };

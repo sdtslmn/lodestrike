@@ -1,7 +1,11 @@
 import type { Difficulty } from '../ai/ai';
-import type { LobbySlot, LobbyState } from '../net/session';
-import { lobbyProblem } from '../net/session';
+import type { FactionPick, LobbySlot, LobbyState, MapPick } from '../net/session';
+import { emptySlot, lobbyProblem } from '../net/session';
+import { entityIcon } from '../render/icons';
 import { PLAYER_CSS } from '../render/shapes';
+import { terrainMiniColors } from '../render/terrain';
+import { FACTIONS, FACTION_IDS } from '../sim/defs';
+import { MAP_IDS, MAP_TYPES, generateMap } from '../sim/map';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -18,14 +22,12 @@ export function localLobby(name: string, seed: number): LobbyState {
   return {
     seed,
     speed: 1,
-    slots: [
-      { kind: 'human', name, team: 0, difficulty: 'normal', peerId: '' },
-      { kind: 'bot', name: '', team: 1, difficulty: 'normal', peerId: '' },
-      { kind: 'closed', name: '', team: 2, difficulty: 'normal', peerId: '' },
-      { kind: 'closed', name: '', team: 3, difficulty: 'normal', peerId: '' },
-    ],
+    map: 'random',
+    slots: [emptySlot('human', 0, name), emptySlot('bot', 1), emptySlot('closed', 2), emptySlot('closed', 3)],
   };
 }
+
+const factionLabel = (f: FactionPick): string => (f === 'random' ? 'Random' : FACTIONS[f].name);
 
 /** Lobby screen: four slots (human, bot, open, closed), teams, map seed and speed. */
 export class LobbyUI {
@@ -37,6 +39,9 @@ export class LobbyUI {
   onStart: () => void = () => {};
   onLeave: () => void = () => {};
   onChat: (text: string) => void = () => {};
+  /** A guest changed their own faction (online clients only). */
+  onFaction: (f: FactionPick) => void = () => {};
+  private previewKey = '';
 
   constructor() {
     $('lobby-start').onclick = () => this.onStart();
@@ -51,6 +56,11 @@ export class LobbyUI {
     });
     document.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) => {
       b.onclick = () => this.preset(b.dataset.preset!);
+    });
+    const maps: [MapPick, string][] = [['random', 'Random'], ...MAP_IDS.map((m) => [m, MAP_TYPES[m].name] as [MapPick, string])];
+    $('lobby-map').innerHTML = maps.map(([id, name]) => `<button data-map="${id}">${name}</button>`).join('');
+    document.querySelectorAll<HTMLButtonElement>('#lobby-map [data-map]').forEach((b) => {
+      b.onclick = () => this.edit((s) => (s.map = b.dataset.map as MapPick));
     });
     $('copy-code').onclick = async () => {
       try {
@@ -113,6 +123,73 @@ export class LobbyUI {
     this.state = next;
     this.render();
     this.onChange(next);
+  }
+
+  private setFaction(slot: number, f: FactionPick): void {
+    if (this.mode === 'client') {
+      if (slot !== this.you) return;
+      this.state.slots[slot]!.faction = f;
+      this.onFaction(f);
+      this.render();
+      return;
+    }
+    this.edit((st) => (st.slots[slot]!.faction = f));
+  }
+
+  /** Three cards that explain how the factions differ. Clicking one picks it for you. */
+  private renderFactions(): void {
+    const mine = this.state.slots[this.you]?.faction ?? 'random';
+    const color = PLAYER_CSS[this.you] ?? '#3d8bff';
+    $('factions').innerHTML = FACTION_IDS.map((id) => {
+      const f = FACTIONS[id];
+      const icons = [f.worker, ...f.army].map((u) => entityIcon(u, color, 30)).join('');
+      return `<button class="fcard${mine === id ? ' on' : ''}" data-pick="${id}">
+        <div class="fhead"><b>${f.name}</b><span>${f.tagline}</span></div>
+        <div class="ficons">${icons}</div>
+        <ul>${f.traits.map((t) => `<li>${t}</li>`).join('')}</ul></button>`;
+    }).join('');
+    document.querySelectorAll<HTMLButtonElement>('#factions [data-pick]').forEach((b) => {
+      b.onclick = () => this.setFaction(this.you, (mine === b.dataset.pick ? 'random' : b.dataset.pick) as FactionPick);
+    });
+  }
+
+  private renderMap(): void {
+    const s = this.state;
+    const pick = s.map ?? 'random';
+    document.querySelectorAll<HTMLButtonElement>('#lobby-map [data-map]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.map === pick);
+      b.disabled = !this.editable;
+    });
+    $('map-desc').textContent = pick === 'random' ? 'A random map type is picked when the game starts.' : MAP_TYPES[pick].desc;
+    const players = Math.max(2, s.slots.filter((sl) => sl.kind === 'human' || sl.kind === 'bot').length);
+    const key = `${pick}|${s.seed}|${players <= 2 ? 2 : 4}`;
+    if (key === this.previewKey) return;
+    this.previewKey = key;
+    const cv = $<HTMLCanvasElement>('map-preview');
+    const ctx = cv.getContext('2d')!;
+    ctx.fillStyle = '#0b0e12';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    if (pick === 'random') {
+      ctx.fillStyle = '#56606e';
+      ctx.font = 'bold 54px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', cv.width / 2, cv.height / 2 + 4);
+      return;
+    }
+    const g = generateMap(s.seed, players, pick);
+    const tmp = document.createElement('canvas');
+    tmp.width = g.map.w;
+    tmp.height = g.map.h;
+    tmp.getContext('2d')!.putImageData(terrainMiniColors(g.map), 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
+    const k = cv.width / g.map.w;
+    ctx.fillStyle = '#4fe3ff';
+    for (const o of g.ore) ctx.fillRect(o.tx * k, o.ty * k, Math.max(1, k), Math.max(1, k));
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    for (const st of g.starts) ctx.strokeRect(st.tx * k, st.ty * k, 4 * k, 3 * k);
   }
 
   private preset(name: string): void {
@@ -181,9 +258,19 @@ export class LobbyUI {
           ? `<select data-team="${i}">${[0, 1, 2, 3].map((t) => `<option value="${t}"${t === sl.team ? ' selected' : ''}>Team ${t + 1}</option>`).join('')}</select>`
           : `Team ${sl.team + 1}`
         : '';
-      return `<tr><td>${swatch}</td><td class="who">${who}</td><td class="team">${team}</td></tr>`;
+      const mine = i === this.you;
+      const canPick = occupied && (ed ? sl.kind !== 'human' || mine : mine);
+      const fac = !occupied ? '' : canPick
+        ? `<select data-fac="${i}">${(['random', ...FACTION_IDS] as FactionPick[]).map((f) => `<option value="${f}"${f === sl.faction ? ' selected' : ''}>${factionLabel(f)}</option>`).join('')}</select>`
+        : factionLabel(sl.faction);
+      return `<tr><td>${swatch}</td><td class="who">${who}</td><td class="fac">${fac}</td><td class="team">${team}</td></tr>`;
     });
     $('slots').innerHTML = rows.join('');
+    document.querySelectorAll<HTMLSelectElement>('#slots select[data-fac]').forEach((sel) => {
+      sel.onchange = () => this.setFaction(Number(sel.dataset.fac), sel.value as FactionPick);
+    });
+    this.renderFactions();
+    this.renderMap();
     document.querySelectorAll<HTMLSelectElement>('#slots select.kind').forEach((sel) => {
       sel.onchange = () => {
         const i = Number(sel.dataset.slot);
@@ -207,7 +294,7 @@ export class LobbyUI {
       b.onclick = () => {
         const i = Number(b.dataset.kick);
         this.edit((st) => {
-          st.slots[i] = { kind: 'open', name: '', team: st.slots[i]!.team, difficulty: 'normal', peerId: '' };
+          st.slots[i] = emptySlot('open', st.slots[i]!.team);
         });
       };
     });

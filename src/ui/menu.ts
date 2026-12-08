@@ -12,15 +12,15 @@ export const CONTROLS_HTML = `
 <table class="controls">
 <tr><td>Left-click / drag</td><td>Select units or a building</td></tr>
 <tr><td>Double-click / Ctrl+click</td><td>Select all of that type on screen</td></tr>
-<tr><td>Right-click</td><td>Move, attack, mine ore, set rally point</td></tr>
+<tr><td>Right-click</td><td>Move, attack, mine ore, repair (Rigs), set rally point</td></tr>
 <tr><td>Shift + command</td><td>Queue the order</td></tr>
 <tr><td>A, then click</td><td>Attack-move (fight anything on the way)</td></tr>
 <tr><td>S / H / M</td><td>Stop / Hold position / Move</td></tr>
-<tr><td>Q W E R (Harvester)</td><td>Build Core, Habitat, Garrison, Turret</td></tr>
-<tr><td>Q W E (building)</td><td>Train units. X cancels, Y sets rally</td></tr>
+<tr><td>Q W E R T (worker)</td><td>Build main, supply, production, defense, tech. F repairs (Rigs)</td></tr>
+<tr><td>Q W E ... (building)</td><td>Train units or research. X cancels, Y sets rally</td></tr>
 <tr><td>Ctrl+1..9 / 1..9</td><td>Assign / recall control group (double-tap to jump)</td></tr>
-<tr><td>F1 / F2</td><td>Next idle Harvester / select whole army</td></tr>
-<tr><td>Space / Backspace</td><td>Jump to last alert / cycle Command Cores</td></tr>
+<tr><td>F1 / F2</td><td>Next idle worker / select whole army</td></tr>
+<tr><td>Space / Backspace</td><td>Jump to last alert / cycle main bases</td></tr>
 <tr><td>Enter (online)</td><td>Chat with everyone</td></tr>
 <tr><td>Arrows, screen edge, middle-drag</td><td>Scroll. Mouse wheel zooms</td></tr>
 <tr><td>Esc / P</td><td>Cancel or deselect / menu</td></tr>
@@ -74,7 +74,7 @@ export class Menus {
 
   private storedName(): string {
     try {
-      return localStorage.getItem('lodestrike.name') ?? '';
+      return localStorage.getItem('riftclash.name') ?? localStorage.getItem('lodestrike.name') ?? '';
     } catch {
       return '';
     }
@@ -82,7 +82,7 @@ export class Menus {
 
   private saveName(v: string): void {
     try {
-      localStorage.setItem('lodestrike.name', v.trim().slice(0, 20));
+      localStorage.setItem('riftclash.name', v.trim().slice(0, 20));
     } catch {
       /* storage unavailable */
     }

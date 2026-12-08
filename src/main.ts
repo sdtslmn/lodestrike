@@ -5,6 +5,8 @@ import { Input } from './input/input';
 import type { MatchConfig } from './match';
 import { ClientSession, HostSession, configFromLobby, normalizeCode, type LobbyState, type MatchLink } from './net/session';
 import { Renderer } from './render/renderer';
+import { BUILDINGS, FACTIONS } from './sim/defs';
+import { MAP_TYPES } from './sim/map';
 import { PLAYER_CSS } from './render/shapes';
 import type { BuildingType, UnitType } from './sim/types';
 import { addBuilding, addUnit } from './sim/world';
@@ -81,7 +83,8 @@ async function boot(): Promise<void> {
     menus.show(null);
     hideChat();
     document.body.classList.add('playing');
-    hud.message('Mine ore, build a Garrison, and destroy every enemy structure.');
+    const fac = FACTIONS[me.faction];
+    hud.message(`You lead the ${fac.name} on ${MAP_TYPES[game.state.mapType].name}. Mine ore, build a ${BUILDINGS[fac.production].name}, and destroy every enemy structure.`);
     if (config.online) hud.message('Press Enter to chat.');
   };
 
@@ -174,6 +177,7 @@ async function boot(): Promise<void> {
     lobby.onStart = () => {};
     lobby.onLeave = () => toMenu();
     lobby.onChat = (t) => client.sendChat(t);
+    lobby.onFaction = (f) => client.pickFaction(f);
     lobby.show('client', client.lobby!, you(client.lobby!), code);
     menus.show('lobby');
   };
@@ -276,7 +280,7 @@ async function boot(): Promise<void> {
   });
 
   // Debug and automated-check hooks.
-  (window as unknown as { lodestrike: unknown }).lodestrike = {
+  (window as unknown as { riftclash: unknown }).riftclash = {
     get game() {
       return game;
     },

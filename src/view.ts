@@ -3,7 +3,9 @@ import type { BuildingType } from './sim/types';
 export type Mode =
   | null
   | { k: 'build'; b: BuildingType }
-  | { k: 'target'; cmd: 'attackMove' | 'move' | 'rally' | 'gather' };
+  | { k: 'target'; cmd: TargetCmd };
+
+export type TargetCmd = 'attackMove' | 'move' | 'rally' | 'gather' | 'repair';
 
 /** UI state shared by input, renderer and HUD. Never part of the simulation. */
 export interface ViewState {

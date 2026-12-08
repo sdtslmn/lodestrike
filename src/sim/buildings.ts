@@ -1,27 +1,16 @@
 import { SUB } from '../config';
-import { BUILDINGS, UPGRADES, isUpgrade } from './defs';
+import { BUILDINGS, FACTIONS, MEDIC_RANGE, REGEN_DELAY, REGEN_EVERY, UNITS, UPGRADES, isUpgrade } from './defs';
 import { gap } from './math';
 import { acquire, damage, issueOrder, validTarget } from './orders';
-import { itemTime, turretRange } from './stats';
+import { itemTime, regenEvery, shieldDelay, shieldEvery, turretRange } from './stats';
 import type { BuildingType, Entity, GameState, UnitType } from './types';
-import { addUnit, findResourceNear, pushMessage, spawnPoint } from './world';
+import { addUnit, advanceConstruction, findResourceNear, pushMessage, spawnPoint } from './world';
 
 export function updateBuilding(state: GameState, e: Entity): void {
   const def = BUILDINGS[e.type as BuildingType];
   if (!e.built) {
-    e.progress++;
-    e.hpAcc += e.maxHp * 9;
-    const denom = def.time * 10;
-    while (e.hpAcc >= denom) {
-      e.hpAcc -= denom;
-      if (e.hp < e.maxHp) e.hp++;
-    }
-    if (e.progress >= def.time) {
-      e.built = true;
-      e.progress = def.time;
-      state.events.push({ k: 'done', player: e.owner, id: e.id, type: e.type });
-      pushMessage(state, e.owner, `${def.name} complete`);
-    }
+    // Directorate structures only grow while a Rig works on them (see orders.repair).
+    if (FACTIONS[def.faction].build !== 'stay') advanceConstruction(state, e);
     return;
   }
 
@@ -48,13 +37,14 @@ export function updateBuilding(state: GameState, e: Entity): void {
       state.events.push({ k: 'done', player: e.owner, id: u.id, type: ut });
       e.prod.shift();
       e.prodTime = 0;
+      const worker = UNITS[ut].worker;
       const rallyRes = e.rallyId ? state.entities.get(e.rallyId) : undefined;
-      if (ut === 'harvester' && rallyRes && !rallyRes.dead && rallyRes.kind === 'resource') {
+      if (worker && rallyRes && !rallyRes.dead && rallyRes.kind === 'resource') {
         issueOrder(state, u, { k: 'gather', target: rallyRes.id }, false);
       } else if (e.hasRally) {
         issueOrder(state, u, { k: 'move', x: e.rallyX, y: e.rallyY }, false);
-      } else if (ut === 'harvester') {
-        // Without a rally point, new harvesters go straight to work.
+      } else if (worker) {
+        // Without a rally point, new workers go straight to work.
         const r = findResourceNear(state, e.x, e.y, 12 * SUB, true);
         if (r) issueOrder(state, u, { k: 'gather', target: r.id }, false);
       }
@@ -75,8 +65,44 @@ export function updateBuilding(state: GameState, e: Entity): void {
     }
     if (t && e.cooldown === 0) {
       e.cooldown = def.cooldown;
-      state.events.push({ k: 'shot', src: e.id, weapon: 'beam', x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
+      state.events.push({ k: 'shot', src: e.id, weapon: def.weapon, x1: e.x, y1: e.y, x2: t.x, y2: t.y, owner: e.owner });
       damage(state, e, t, def.damage);
+    }
+  }
+}
+
+/** Horde regeneration, Synod shield recharge and Directorate medics. */
+export function updateVitals(state: GameState): void {
+  const players = state.players;
+  const clinics: Entity[] = [];
+  for (const e of state.entities.values()) {
+    if (e.dead || e.kind !== 'building' || !e.built || e.owner < 0) continue;
+    const f = FACTIONS[players[e.owner]!.faction];
+    if (f.medics && (e.type === f.main || e.type === f.production)) clinics.push(e);
+  }
+  for (const e of state.entities.values()) {
+    if (e.dead || e.owner < 0 || (e.kind === 'building' && !e.built)) continue;
+    const fac = FACTIONS[players[e.owner]!.faction];
+    if (fac.shields) {
+      if (e.shield < e.maxShield && state.tick - e.lastHit >= shieldDelay(state, e.owner)
+        && (state.tick + e.id) % shieldEvery(state, e.owner) === 0) {
+        e.shield = Math.min(e.maxShield, e.shield + (e.kind === 'building' ? 3 : 1));
+      }
+    } else if (fac.regen) {
+      if (e.hp < e.maxHp && state.tick - e.lastHit >= REGEN_DELAY && (state.tick + e.id) % regenEvery(state, e.owner) === 0) {
+        e.hp = Math.min(e.maxHp, e.hp + (e.kind === 'building' ? 4 : 1));
+      }
+    } else if (fac.medics && e.kind === 'unit' && e.hp < e.maxHp && !UNITS[e.type as UnitType].worker
+      && state.tick - e.lastHit >= REGEN_DELAY && (state.tick + e.id) % (REGEN_EVERY / 2) === 0) {
+      for (const c of clinics) {
+        if (c.owner !== e.owner) continue;
+        const dx = c.x - e.x;
+        const dy = c.y - e.y;
+        if (dx * dx + dy * dy <= MEDIC_RANGE * MEDIC_RANGE) {
+          e.hp = Math.min(e.maxHp, e.hp + 1);
+          break;
+        }
+      }
     }
   }
 }

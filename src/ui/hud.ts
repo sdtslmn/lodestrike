@@ -1,7 +1,8 @@
 import { SUB, TICK_RATE } from '../config';
 import type { Game } from '../game';
-import { iconSvg, queueIconSvg } from '../render/shapes';
-import { BUILDINGS, MINE_TICKS, UNITS, UPGRADES, displayName, isUpgrade } from '../sim/defs';
+import { entityIcon as iconSvg } from '../render/icons';
+import { queueIconSvg } from '../render/shapes';
+import { BUILDINGS, FACTIONS, MINE_TICKS, UNITS, UPGRADES, displayName, isUpgrade, isWorker } from '../sim/defs';
 import { buildingArmor, carryAmount, itemTime, level, turretRange, unitArmor, unitDamage, unitRange, unitSpeed, unitSplash } from '../sim/stats';
 import type { BuildingType, Entity, GameState, QueueItem, UnitType } from '../sim/types';
 import { getCommands, type CmdButton } from './commands';
@@ -33,7 +34,7 @@ function statusOf(state: GameState, e: Entity): string {
   if (e.kind === 'building') {
     if (!e.built) return `Under construction: ${Math.floor((e.progress / BUILDINGS[e.type as BuildingType].time) * 100)}%`;
     if (e.prod.length) return `${isUpgrade(e.prod[0]!) ? 'Researching' : 'Training'} ${itemName(state, e.owner, e.prod[0]!)}`;
-    if (e.type === 'turret') return e.target ? 'Firing' : 'Watching';
+    if (BUILDINGS[e.type as BuildingType].damage > 0) return e.target ? 'Firing' : 'Watching';
     return 'Idle';
   }
   const o = e.order;
@@ -45,6 +46,10 @@ function statusOf(state: GameState, e: Entity): string {
   else if (o.k === 'hold') s = 'Holding position';
   else if (o.k === 'build') s = `Going to build ${BUILDINGS[o.b].name}`;
   else if (o.k === 'return') s = 'Returning ore';
+  else if (o.k === 'repair') {
+    const b = state.entities.get(o.target);
+    s = e.phase === 1 ? (b && !b.built ? `Building ${displayName(b.type)}` : 'Repairing') : 'Heading to repair';
+  }
   else s = e.phase === 1 ? 'Mining' : e.phase === 2 ? 'Returning ore' : 'Heading to ore';
   if (e.carrying) s += ` (carrying ${e.carrying})`;
   return s;
@@ -113,7 +118,7 @@ export class Hud {
     const rows = g.config.players.map((p, i) => {
       const st = g.state.players[i]!;
       const status = !st.alive ? 'out' : g.match.isBot(i) && p.kind === 'human' ? 'left, bot playing' : p.kind === 'bot' ? 'bot' : i === g.local ? 'you' : '';
-      return { name: p.name, color: g.css[i]!, team: st.team + 1, status, out: !st.alive };
+      return { name: p.name, color: g.css[i]!, team: st.team + 1, status, out: !st.alive, faction: FACTIONS[st.faction].name };
     });
     const teams = new Set(rows.map((r) => r.team)).size;
     const ffa = teams === rows.length;
@@ -121,7 +126,7 @@ export class Hud {
     if (sig === this.rosterSig) return;
     this.rosterSig = sig;
     $('roster').innerHTML = rows
-      .map((r) => `<div class="rrow${r.out ? ' out' : ''}"><i style="background:${r.color}"></i><span class="rname">${esc(r.name)}</span>` +
+      .map((r) => `<div class="rrow${r.out ? ' out' : ''}"><i style="background:${r.color}"></i><span class="rname">${esc(r.name)}</span><span class="rfac">${r.faction}</span>` +
         `${ffa ? '' : `<span class="rteam">T${r.team}</span>`}${r.status ? `<span class="rstat">${esc(r.status)}</span>` : ''}</div>`)
       .join('');
   }
@@ -189,7 +194,7 @@ export class Hud {
     let sig: string;
     if (sel.length === 1) {
       const e = sel[0]!;
-      sig = `1|${e.id}|${e.hp}|${statusOf(g.state, e)}|${e.prod.join(',')}|${e.amount}`;
+      sig = `1|${e.id}|${e.hp}|${e.shield}|${statusOf(g.state, e)}|${e.prod.join(',')}|${e.amount}`;
     } else {
       sig = `n|${sel.map((e) => `${e.id}:${Math.ceil((e.hp / e.maxHp) * 8)}`).join(',')}`;
     }
@@ -217,7 +222,7 @@ export class Hud {
           `Armor ${withBonus(String(arm), d.armor, arm)}`,
           `Speed ${withBonus(tps(spd).toFixed(1), tps(d.speed), tps(spd))}`,
         ];
-        if (e.type === 'harvester') bits.push(`Carries ${carryAmount(st, e)}`);
+        if (isWorker(e.type)) bits.push(`Carries ${carryAmount(st, e)}`);
         stats = `<div class="stats">${bits.join(' · ')}</div>`;
       } else if (e.kind === 'building') {
         const d = BUILDINGS[e.type as BuildingType];
@@ -230,9 +235,10 @@ export class Hud {
         }
         stats = `<div class="stats">${bits.join(' · ')}</div>`;
       } else {
-        stats = `<div class="stats">Harvesters carry 5 ore per trip, 6 with Heavy Haul (${(MINE_TICKS / TICK_RATE).toFixed(0)}s mining)</div>`;
+        stats = `<div class="stats">Workers carry 5 ore per trip, 6 with the carry upgrade (${(MINE_TICKS / TICK_RATE).toFixed(0)}s mining)</div>`;
       }
-      const hp = e.kind === 'resource' ? '' : `<div class="hpline"><div class="hpbar"><div style="width:${(e.hp / e.maxHp) * 100}%"></div></div><span>${e.hp} / ${e.maxHp}</span></div>`;
+      const shield = e.maxShield > 0 ? `<div class="hpline shieldline"><div class="hpbar"><div style="width:${(e.shield / e.maxShield) * 100}%"></div></div><span>${e.shield} / ${e.maxShield} shield</span></div>` : '';
+      const hp = e.kind === 'resource' ? '' : `${shield}<div class="hpline"><div class="hpbar"><div style="width:${(e.hp / e.maxHp) * 100}%"></div></div><span>${e.hp} / ${e.maxHp}</span></div>`;
       let queue = '';
       if (e.kind === 'building' && e.owner === g.view.player && e.prod.length) {
         queue = `<div class="queue">${e.prod

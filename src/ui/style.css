@@ -72,6 +72,9 @@ body.playing #debug { display: none; }
 .hpline { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; color: var(--dim); }
 .hpbar { width: 180px; height: 8px; background: #0b0e12; border: 1px solid var(--edge); border-radius: 2px; overflow: hidden; }
 .hpbar div { height: 100%; background: #4dd96b; }
+.shieldline .hpbar div { background: #7fe8ff; }
+.ico { display: block; image-rendering: auto; pointer-events: none; }
+.rfac { color: var(--dim); font-size: 11px; margin-left: 2px; }
 .status { color: #cfe3ff; }
 .stats { color: var(--dim); font-size: 12px; margin-top: 2px; }
 .queue { display: flex; gap: 4px; margin-top: 8px; }
@@ -185,3 +188,21 @@ button:disabled { opacity: 0.45; cursor: default; }
 .cmd .pips i { width: 7px; height: 4px; border-radius: 1px; background: #3a4450; border: 1px solid #0b0e12; }
 .cmd .pips i.on { background: #f2c12e; }
 .bonus { color: #3fcf6a; font-weight: 600; }
+
+/* ---- lobby: factions and maps */
+.slots td.fac select, .slots td.fac { min-width: 120px; }
+.factions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.fcard { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; text-align: left; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 6px; background: #12161c; color: var(--text); cursor: pointer; font: inherit; }
+.fcard:hover { border-color: #56606e; }
+.fcard.on { border-color: #4dff88; box-shadow: 0 0 0 1px #4dff88 inset; }
+.fhead b { display: block; font-size: 14px; }
+.fhead span { color: var(--dim); font-size: 11px; }
+.ficons { display: flex; gap: 2px; margin: 6px 0 4px; }
+.fcard ul { margin: 0; padding-left: 16px; font-size: 11px; color: var(--dim); line-height: 1.35; }
+.mapbox { display: flex; gap: 12px; align-items: flex-start; margin: 6px 0 10px; }
+#map-preview { width: 128px; height: 128px; border: 1px solid var(--edge); border-radius: 4px; image-rendering: pixelated; flex: none; }
+.mapopts { flex: 1; min-width: 0; }
+.mapopts label { display: block; font-size: 12px; color: var(--dim); margin: 2px 0 4px; }
+.seg.wrap { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg.wrap button { padding: 4px 8px; font-size: 12px; }
+#map-desc { min-height: 16px; margin: 4px 0 6px; }

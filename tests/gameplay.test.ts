@@ -6,9 +6,9 @@ import { addUnit, createGame } from '../src/sim/world';
 import { buildings, run, units } from './helpers';
 
 describe('economy', () => {
-  it('harvesters mine ore and bring it home', () => {
+  it('workers mine ore and bring it home', () => {
     const s = createGame({ seed: 5 });
-    const ws = units(s, 0, 'harvester');
+    const ws = units(s, 0, 'rig');
     const ore = [...s.entities.values()].find((e) => e.kind === 'resource' && Math.abs(e.x - s.players[0]!.startX) < 10 * SUB && Math.abs(e.y - s.players[0]!.startY) < 10 * SUB)!;
     step(s, [{ t: 'gather', player: 0, ids: ws.map((w) => w.id), target: ore.id }]);
     run(s, 20 * 60);
@@ -18,19 +18,19 @@ describe('economy', () => {
   it('trains a harvester and spends ore and supply', () => {
     const s = createGame({ seed: 5 });
     const core = buildings(s, 0, 'core')[0]!;
-    step(s, [{ t: 'train', player: 0, id: core.id, u: 'harvester' }]);
+    step(s, [{ t: 'train', player: 0, id: core.id, u: 'rig' }]);
     expect(s.players[0]!.ore).toBe(0);
     expect(s.players[0]!.supplyUsed).toBe(7);
     run(s, 20 * 13);
-    expect(units(s, 0, 'harvester').length).toBe(7);
+    expect(units(s, 0, 'rig').length).toBe(7);
   });
 
   it('refuses training without ore', () => {
     const s = createGame({ seed: 5 });
     const core = buildings(s, 0, 'core')[0]!;
     step(s, [
-      { t: 'train', player: 0, id: core.id, u: 'harvester' },
-      { t: 'train', player: 0, id: core.id, u: 'harvester' },
+      { t: 'train', player: 0, id: core.id, u: 'rig' },
+      { t: 'train', player: 0, id: core.id, u: 'rig' },
     ]);
     expect(core.prod.length).toBe(1);
   });
@@ -38,7 +38,7 @@ describe('economy', () => {
   it('builds a structure and refunds when cancelled before placement', () => {
     const s = createGame({ seed: 5 });
     s.players[0]!.ore = 500;
-    const w = units(s, 0, 'harvester')[0]!;
+    const w = units(s, 0, 'rig')[0]!;
     const core = buildings(s, 0, 'core')[0]!;
     const tx = core.tx + 6;
     const ty = core.ty + 5;
@@ -61,7 +61,7 @@ describe('combat', () => {
     const s = createGame({ seed: 9 });
     const core = buildings(s, 0, 'core')[0]!;
     const t1 = addUnit(s, 'trooper', 0, core.x, core.y + 4 * SUB);
-    const victim = addUnit(s, 'harvester', 1, core.x + 3 * SUB, core.y + 4 * SUB);
+    const victim = addUnit(s, 'rig', 1, core.x + 3 * SUB, core.y + 4 * SUB);
     run(s, 2);
     step(s, [{ t: 'attack', player: 0, ids: [t1.id], target: victim.id }]);
     run(s, 20 * 10);

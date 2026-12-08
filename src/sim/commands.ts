@@ -1,6 +1,6 @@
 import { SUB } from '../config';
-import { BUILDINGS, UNITS, UPGRADES } from './defs';
-import { itemCost, level, researching } from './stats';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker } from './defs';
+import { itemCost, level, researching, unitSpeed } from './stats';
 import { isqrt } from './math';
 import { clearOrders, hasBuilt, issueOrder, stopMoving } from './orders';
 import type { Command, Entity, GameState, Order } from './types';
@@ -54,10 +54,16 @@ export function applyCommand(state: GameState, cmd: Command): void {
     case 'attackMove': {
       const units = ownedUnits(state, cmd.player, cmd.ids);
       const goals = formationGoals(state, units, cmd.x, cmd.y);
+      let pace = 0;
+      if (units.length > 1) {
+        pace = Infinity;
+        for (const u of units) pace = Math.min(pace, unitSpeed(state, u));
+      }
       units.forEach((u, i) => {
         const [gx, gy] = goals[i]!;
         const o: Order = cmd.t === 'move' ? { k: 'move', x: gx, y: gy } : { k: 'attackMove', x: gx, y: gy };
         issueOrder(state, u, o, !!cmd.queue);
+        u.groupSpeed = pace;
       });
       return;
     }
@@ -75,14 +81,25 @@ export function applyCommand(state: GameState, cmd: Command): void {
       const t = state.entities.get(cmd.target);
       if (!t || t.dead || t.kind !== 'resource') return;
       for (const u of ownedUnits(state, cmd.player, cmd.ids)) {
-        if (u.type === 'harvester') issueOrder(state, u, { k: 'gather', target: t.id }, !!cmd.queue);
+        if (isWorker(u.type)) issueOrder(state, u, { k: 'gather', target: t.id }, !!cmd.queue);
         else issueOrder(state, u, { k: 'move', x: t.x, y: t.y + SUB }, !!cmd.queue);
       }
       return;
     }
     case 'return': {
       for (const u of ownedUnits(state, cmd.player, cmd.ids)) {
-        if (u.type === 'harvester' && u.carrying > 0) issueOrder(state, u, { k: 'return' }, !!cmd.queue);
+        if (isWorker(u.type) && u.carrying > 0) issueOrder(state, u, { k: 'return' }, !!cmd.queue);
+      }
+      return;
+    }
+    case 'repair': {
+      const t = state.entities.get(cmd.target);
+      if (!t || t.dead || t.kind !== 'building' || t.owner !== cmd.player) return;
+      if (t.built && t.hp >= t.maxHp) return;
+      for (const u of ownedUnits(state, cmd.player, cmd.ids)) {
+        const f = FACTIONS[UNITS[u.type as keyof typeof UNITS].faction];
+        if (!isWorker(u.type) || !f.repair) continue;
+        issueOrder(state, u, { k: 'repair', target: t.id }, !!cmd.queue);
       }
       return;
     }
@@ -104,9 +121,9 @@ export function applyCommand(state: GameState, cmd: Command): void {
     }
     case 'build': {
       const w = state.entities.get(cmd.id);
-      if (!w || w.dead || w.owner !== cmd.player || w.type !== 'harvester') return;
+      if (!w || w.dead || w.owner !== cmd.player || !isWorker(w.type)) return;
       const def = BUILDINGS[cmd.b];
-      if (!def) return;
+      if (!def || def.faction !== player.faction) return;
       if (def.requires && !hasBuilt(state, cmd.player, def.requires)) {
         pushMessage(state, cmd.player, `${def.name} requires a ${BUILDINGS[def.requires].name}`);
         return;
@@ -141,7 +158,8 @@ export function applyCommand(state: GameState, cmd: Command): void {
       }
       const s = computeSupply(state, cmd.player);
       if (s.used + u.supply > s.cap) {
-        pushMessage(state, cmd.player, s.cap >= 100 ? 'Supply limit reached' : 'Not enough supply: build a Habitat');
+        const sup = BUILDINGS[FACTIONS[player.faction].supply].name;
+        pushMessage(state, cmd.player, s.cap >= 100 ? 'Supply limit reached' : `Not enough supply: build a ${sup}`);
         return;
       }
       player.ore -= u.cost;

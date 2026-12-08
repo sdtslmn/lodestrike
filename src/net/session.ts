@@ -2,20 +2,32 @@ import { Peer, type DataConnection, type PeerJSOption } from 'peerjs';
 import type { Difficulty } from '../ai/ai';
 import { VERSION } from '../config';
 import type { MatchConfig } from '../match';
-import type { Command } from '../sim/types';
+import { FACTION_IDS } from '../sim/defs';
+import { MAP_IDS } from '../sim/map';
+import { Rng } from '../sim/rng';
+import type { Command, FactionId, MapType } from '../sim/types';
+
+export type FactionPick = FactionId | 'random';
+export type MapPick = MapType | 'random';
 
 export interface LobbySlot {
   kind: 'human' | 'bot' | 'open' | 'closed';
   name: string;
   team: number;
   difficulty: Difficulty;
+  faction: FactionPick;
   peerId: string;
 }
 
 export interface LobbyState {
   seed: number;
   speed: number;
+  map: MapPick;
   slots: LobbySlot[];
+}
+
+export function emptySlot(kind: LobbySlot['kind'], team: number, name = ''): LobbySlot {
+  return { kind, name, team, difficulty: 'normal', faction: 'random', peerId: '' };
 }
 
 export type NetMsg =
@@ -27,11 +39,13 @@ export type NetMsg =
   | { type: 'hash'; tick: number; player: number; hash: number }
   | { type: 'drop'; player: number; fromTick: number }
   | { type: 'chat'; name: string; color: number; text: string }
+  /** A guest picks their own faction in the lobby. */
+  | { type: 'faction'; faction: FactionPick }
   | { type: 'desync'; tick: number }
   | { type: 'kick' }
   | { type: 'ping' };
 
-const PREFIX = 'lodestrike-';
+const PREFIX = 'riftclash-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const ONLINE_DELAY = 4;
 /** Silence after which a peer counts as gone (ms). In a match everyone sends input 20 times a second. */
@@ -102,9 +116,13 @@ export function configFromLobby(l: LobbyState, online: boolean): MatchConfig {
   const teamMap = new Map<number, number>();
   for (const { s } of used) if (!teamMap.has(s.team)) teamMap.set(s.team, teamMap.size);
   const cap = (d: string): string => d[0]!.toUpperCase() + d.slice(1);
+  // Random picks are settled here, once, so every peer gets the same answer in the start message.
+  const rng = new Rng((l.seed * 2654435761) ^ (Date.now() & 0xffff));
+  const map = l.map === 'random' || !l.map ? MAP_IDS[rng.int(MAP_IDS.length)]! : l.map;
   return {
     seed: l.seed,
     speed: l.speed,
+    map,
     online,
     delay: online ? ONLINE_DELAY : 0,
     players: used.map(({ s, i }) => ({
@@ -112,6 +130,7 @@ export function configFromLobby(l: LobbyState, online: boolean): MatchConfig {
       name: s.kind === 'bot' ? `Bot (${cap(s.difficulty)})` : s.name || `Player ${i + 1}`,
       team: teamMap.get(s.team)!,
       difficulty: s.difficulty,
+      faction: s.faction === 'random' || !s.faction ? FACTION_IDS[rng.int(FACTION_IDS.length)]! : s.faction,
       color: i,
       ...(s.peerId ? { peerId: s.peerId } : {}),
     })),
@@ -194,12 +213,8 @@ export class HostSession extends BaseSession {
     this.lobby = {
       seed: Math.floor(Math.random() * 1_000_000),
       speed: 1,
-      slots: [
-        { kind: 'human', name: hostName, team: 0, difficulty: 'normal', peerId: '' },
-        { kind: 'open', name: '', team: 1, difficulty: 'normal', peerId: '' },
-        { kind: 'closed', name: '', team: 2, difficulty: 'normal', peerId: '' },
-        { kind: 'closed', name: '', team: 3, difficulty: 'normal', peerId: '' },
-      ],
+      map: 'random',
+      slots: [emptySlot('human', 0, hostName), emptySlot('open', 1), emptySlot('closed', 2), emptySlot('closed', 3)],
     };
   }
 
@@ -302,6 +317,7 @@ export class HostSession extends BaseSession {
         const slot = this.lobby.slots.find((s) => s.kind === 'open');
         if (!slot) return reject('That room is full.');
         slot.kind = 'human';
+        slot.faction = 'random';
         slot.name = String(msg.name || 'Player').slice(0, 20);
         slot.peerId = conn.peer;
         this.conns.set(conn.peer, conn);
@@ -324,6 +340,15 @@ export class HostSession extends BaseSession {
         list.push(msg.hash);
         this.theirHashes.set(msg.tick, list);
         this.compare(msg.tick);
+        return;
+      }
+      case 'faction': {
+        if (this.started) return;
+        const slot = this.lobby.slots.find((s) => s.peerId === conn.peer);
+        const pick = msg.faction;
+        if (!slot || !(pick === 'random' || FACTION_IDS.includes(pick))) return;
+        slot.faction = pick;
+        this.setLobby({ ...this.lobby });
         return;
       }
       case 'chat': {
@@ -532,5 +557,9 @@ export class ClientSession extends BaseSession {
 
   sendChat(text: string): void {
     this.send({ type: 'chat', name: '', color: 0, text: text.slice(0, 200) });
+  }
+
+  pickFaction(faction: FactionPick): void {
+    this.send({ type: 'faction', faction });
   }
 }

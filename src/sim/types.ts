@@ -1,9 +1,20 @@
 import type { Pathfinder } from './pathfinding';
 import type { SpatialGrid } from './spatial';
 
-export type UnitType = 'harvester' | 'trooper' | 'warden' | 'lancer';
-export type BuildingType = 'core' | 'habitat' | 'garrison' | 'turret' | 'forge';
-export type UpgradeId = 'weapons' | 'armor' | 'structures' | 'barrels' | 'servos' | 'cluster' | 'haul';
+export type FactionId = 'directorate' | 'horde' | 'synod';
+export type UnitType =
+  | 'rig' | 'trooper' | 'warden' | 'lancer'
+  | 'crawler' | 'raider' | 'slinger' | 'torcher'
+  | 'lifter' | 'sentinel' | 'vindicator' | 'harbinger';
+export type BuildingType =
+  | 'core' | 'habitat' | 'garrison' | 'turret' | 'forge'
+  | 'warren' | 'den' | 'pit' | 'spiker' | 'scrapyard'
+  | 'sanctum' | 'conduit' | 'gate' | 'bastion' | 'archive';
+export type UpgradeId =
+  | 'weapons' | 'armor' | 'structures' | 'barrels' | 'servos' | 'cluster' | 'haul'
+  | 'h_weapons' | 'h_armor' | 'overdrive' | 'slings' | 'napalm' | 'patchwork' | 'h_haul'
+  | 's_weapons' | 's_armor' | 's_shields' | 'phase' | 'lens' | 'recharge' | 's_haul';
+export type MapType = 'frontier' | 'plains' | 'rivers' | 'canyons' | 'crater';
 /** A production queue item: a unit to train or an upgrade to research. */
 export type QueueItem = UnitType | UpgradeId;
 export type EntityType = UnitType | BuildingType | 'ore';
@@ -25,6 +36,8 @@ export type Order =
   | { k: 'gather'; target: number }
   | { k: 'return' }
   | { k: 'build'; b: BuildingType; tx: number; ty: number; paid: boolean }
+  /** Directorate Rigs: finish construction of, or repair, an own building. */
+  | { k: 'repair'; target: number }
   | { k: 'hold' };
 
 export interface Entity {
@@ -42,6 +55,9 @@ export interface Entity {
   r: number;
   hp: number;
   maxHp: number;
+  /** Synod energy shields: absorb damage first and recharge out of combat. */
+  shield: number;
+  maxShield: number;
   dead: boolean;
 
   // ---- units ----
@@ -69,6 +85,8 @@ export interface Entity {
   resId: number;
   pushX: number;
   pushY: number;
+  /** Speed cap while travelling with a group (0 = none), so mixed armies arrive together. */
+  groupSpeed: number;
 
   // ---- buildings and resources (tile footprint) ----
   tx: number;
@@ -78,6 +96,8 @@ export interface Entity {
   built: boolean;
   progress: number;
   hpAcc: number;
+  /** Last tick a Rig advanced this building's construction (one builder at a time). */
+  workTick: number;
   prod: QueueItem[];
   prodTime: number;
   hasRally: boolean;
@@ -107,6 +127,7 @@ export interface PlayerState {
   id: number;
   /** Players on the same team are allies: shared vision, no friendly fire. */
   team: number;
+  faction: FactionId;
   /** False once the player has no structures left. */
   alive: boolean;
   ore: number;
@@ -135,7 +156,7 @@ export interface FogLayer {
 }
 
 export type GameEvent =
-  | { k: 'shot'; src: number; weapon: 'bullet' | 'melee' | 'shell' | 'beam'; x1: number; y1: number; x2: number; y2: number; owner: number }
+  | { k: 'shot'; src: number; weapon: 'bullet' | 'melee' | 'shell' | 'beam' | 'flame'; x1: number; y1: number; x2: number; y2: number; owner: number }
   | { k: 'death'; x: number; y: number; owner: number; kind: Kind; size: number }
   | { k: 'msg'; player: number; text: string }
   | { k: 'alert'; player: number; x: number; y: number }
@@ -145,6 +166,7 @@ export type GameEvent =
 export interface GameState {
   tick: number;
   seed: number;
+  mapType: MapType;
   rng: number;
   map: MapData;
   entities: Map<number, Entity>;
@@ -174,6 +196,7 @@ export type Command =
   | { t: 'stop'; player: number; ids: number[] }
   | { t: 'hold'; player: number; ids: number[] }
   | { t: 'build'; player: number; id: number; b: BuildingType; tx: number; ty: number; queue?: boolean }
+  | { t: 'repair'; player: number; ids: number[]; target: number; queue?: boolean }
   | { t: 'train'; player: number; id: number; u: UnitType }
   | { t: 'research'; player: number; id: number; up: UpgradeId }
   | { t: 'cancelTrain'; player: number; id: number; index: number }

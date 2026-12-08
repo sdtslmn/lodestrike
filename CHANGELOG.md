@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 (2026-12-08)
+
+Riftclash: three factions, new maps, new art. The game was called Lodestrike up to 0.3.
+
+- Renamed to Riftclash. The game now lives at https://sdtslmn.github.io/riftclash/
+- Three asymmetric factions, picked per player in the lobby (or Random):
+  - Directorate: Rigs stay on site to build and can repair structures; medics heal infantry near the Command Core and Garrisons
+  - Horde: Crawlers turn into the buildings they make; cheap, fast units; units and structures regenerate out of combat
+  - Synod: Lifters warp in structures that build themselves; shields that recharge; structures need a Conduit power field
+- Each faction has its own worker, three combat units, five structures and seven upgrades
+- Balanced with bot round-robins and equal-cost army fights (see scripts/): overall win rates 52 / 51 / 47%
+- Five map types: Frontier, Open Plains, Twin Rivers, Canyons, Crater Lake, with a live preview in the lobby
+- Workers redrawn as construction machines: a tracked loader-dozer, a scrap wheel loader with a dump bed, a hover forklift
+- New art for the Horde and Synod units and all ten of their structures; flamethrower and beam effects, shield bars and shimmer
+- HUD icons are now rendered from the in-game drawings; new upgrade icons for every faction
+- Groups move at the speed of their slowest unit until they engage, so mixed armies arrive together
+- Bots play every faction, save up for expansions, expand a second time and add production when ore piles up
+- Online guests pick their own faction; the host picks the map
+
 ## 0.3.0 (2026-12-07)
 
 Upgrades and new unit art.

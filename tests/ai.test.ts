@@ -19,10 +19,10 @@ describe('AI', () => {
     const m = aiMatch(77, 'normal', 'normal');
     m.run(20 * 60 * 5);
     for (const p of [0, 1]) {
-      expect(units(m.state, p, 'harvester').length).toBeGreaterThanOrEqual(12);
+      expect(units(m.state, p, 'rig').length).toBeGreaterThanOrEqual(12);
       expect(buildings(m.state, p, 'garrison').length).toBeGreaterThanOrEqual(1);
       expect(buildings(m.state, p, 'habitat').length).toBeGreaterThanOrEqual(1);
-      expect(units(m.state, p).length).toBeGreaterThan(units(m.state, p, 'harvester').length);
+      expect(units(m.state, p).length).toBeGreaterThan(units(m.state, p, 'rig').length);
     }
   });
 

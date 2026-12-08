@@ -1,4 +1,5 @@
 import { PATH_BUDGET, SUB } from '../config';
+import { isWorker } from './defs';
 import { dist, isqrt } from './math';
 import { smoothPath, tileCenter } from './pathfinding';
 import { unitSpeed } from './stats';
@@ -94,7 +95,9 @@ function moveUnit(state: GameState, e: Entity): void {
     arrive(e);
     return;
   }
-  const sp = unitSpeed(state, e);
+  let sp = unitSpeed(state, e);
+  // Groups travel at the pace of their slowest member until they engage.
+  if (e.groupSpeed > 0 && !e.chasing && e.target === 0) sp = Math.min(sp, e.groupSpeed);
   const dx = t[0] - e.x;
   const dy = t[1] - e.y;
   const d = isqrt(dx * dx + dy * dy);
@@ -127,9 +130,9 @@ function moveUnit(state: GameState, e: Entity): void {
   }
 }
 
-/** Harvesters at work pass through other units, like a mineral line in classic RTS games. */
+/** Workers at work pass through other units, like a mineral line in classic RTS games. */
 function isGhost(e: Entity): boolean {
-  if (e.type !== 'harvester' || !e.order) return false;
+  if (!e.order || !isWorker(e.type)) return false;
   return e.order.k === 'gather' || e.order.k === 'return';
 }
 

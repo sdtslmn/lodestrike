@@ -1,9 +1,9 @@
 import { MAX_SUPPLY, SUB, TICK_RATE } from '../config';
-import { BUILDINGS, UNITS, UPGRADES } from '../sim/defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker, type FactionDef } from '../sim/defs';
 import { dist, dist2, isqrt } from '../sim/math';
 import { Rng } from '../sim/rng';
 import { itemCost, level, researching } from '../sim/stats';
-import type { BuildingType, Command, Entity, GameState, UnitType, UpgradeId } from '../sim/types';
+import type { BuildingType, Command, Entity, FactionId, GameState, UnitType, UpgradeId } from '../sim/types';
 import { canPlace, entityVisibleTo, findResourceNear, isHostile } from '../sim/world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -11,37 +11,64 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 interface AIConfig {
   thinkEvery: number;
   workerTarget: number;
-  garrisons: number;
-  turrets: number;
+  /** Production buildings (Garrison, Fight Pit, Gate). */
+  production: number;
+  /** Static defenses. */
+  defenses: number;
   firstAttack: number;
   waveStart: number;
   waveGrow: number;
-  mix: Record<'trooper' | 'warden' | 'lancer', number>;
   supplyBuffer: number;
   expandAt: number;
-  /** Tick after which the bot builds a Forge (never for Easy). */
-  forgeAt: number;
-  /** Research order. Repeats mean the next level. */
-  research: UpgradeId[];
+  /** Tick after which the bot builds its tech building (never for Easy). */
+  techAt: number;
 }
 
 const MIN = 60 * TICK_RATE;
 
 export const AI_CONFIGS: Record<Difficulty, AIConfig> = {
   easy: {
-    thinkEvery: 30, workerTarget: 12, garrisons: 1, turrets: 0, firstAttack: 6 * MIN,
-    waveStart: 6, waveGrow: 2, mix: { trooper: 3, warden: 1, lancer: 0 }, supplyBuffer: 2, expandAt: 99 * MIN,
-    forgeAt: 99 * MIN, research: [],
+    thinkEvery: 30, workerTarget: 12, production: 1, defenses: 0, firstAttack: 6 * MIN,
+    waveStart: 6, waveGrow: 2, supplyBuffer: 2, expandAt: 99 * MIN, techAt: 99 * MIN,
   },
   normal: {
-    thinkEvery: 15, workerTarget: 16, garrisons: 2, turrets: 1, firstAttack: 4 * MIN,
-    waveStart: 9, waveGrow: 3, mix: { trooper: 5, warden: 3, lancer: 2 }, supplyBuffer: 4, expandAt: 9 * MIN,
-    forgeAt: 6 * MIN, research: ['weapons', 'armor', 'barrels', 'weapons', 'cluster', 'armor', 'servos', 'structures', 'weapons', 'armor'],
+    thinkEvery: 15, workerTarget: 16, production: 2, defenses: 1, firstAttack: 4 * MIN,
+    waveStart: 9, waveGrow: 3, supplyBuffer: 4, expandAt: 9 * MIN, techAt: 6 * MIN,
   },
   hard: {
-    thinkEvery: 8, workerTarget: 20, garrisons: 3, turrets: 2, firstAttack: 3 * MIN,
-    waveStart: 10, waveGrow: 4, mix: { trooper: 5, warden: 3, lancer: 2 }, supplyBuffer: 6, expandAt: 6 * MIN,
-    forgeAt: 4 * MIN + 30 * TICK_RATE, research: ['weapons', 'barrels', 'armor', 'weapons', 'cluster', 'servos', 'armor', 'weapons', 'structures', 'armor'],
+    thinkEvery: 8, workerTarget: 20, production: 3, defenses: 2, firstAttack: 3 * MIN,
+    waveStart: 10, waveGrow: 4, supplyBuffer: 6, expandAt: 6 * MIN, techAt: 4 * MIN + 30 * TICK_RATE,
+  },
+};
+
+interface FactionPlan {
+  /** Army mix weights for Easy, and for Normal and Hard. */
+  easyMix: Partial<Record<UnitType, number>>;
+  mix: Partial<Record<UnitType, number>>;
+  /** Research order. Repeats mean the next level. */
+  research: UpgradeId[];
+  /** Extra production buildings over the difficulty's count. */
+  extraProduction: number;
+}
+
+export const FACTION_PLANS: Record<FactionId, FactionPlan> = {
+  directorate: {
+    easyMix: { trooper: 3, warden: 1 },
+    mix: { trooper: 5, warden: 3, lancer: 2 },
+    research: ['weapons', 'barrels', 'armor', 'weapons', 'cluster', 'servos', 'armor', 'weapons', 'structures', 'armor'],
+    extraProduction: 0,
+  },
+  horde: {
+    easyMix: { raider: 3, slinger: 1 },
+    mix: { raider: 4, slinger: 4, torcher: 2 },
+    research: ['h_weapons', 'overdrive', 'h_armor', 'slings', 'h_weapons', 'napalm', 'patchwork', 'h_armor', 'h_weapons', 'h_armor'],
+    extraProduction: 1,
+  },
+  synod: {
+    easyMix: { sentinel: 2, vindicator: 1 },
+    mix: { sentinel: 4, vindicator: 3, harbinger: 2 },
+    research: ['s_weapons', 's_shields', 'phase', 's_armor', 'lens', 's_weapons', 'recharge', 's_armor', 's_shields', 's_weapons', 's_armor'],
+    extraProduction: 0,
   },
 };
 
@@ -62,12 +89,15 @@ export class AIController {
   readonly player: number;
   readonly difficulty: Difficulty;
   private cfg: AIConfig;
+  private plan: FactionPlan | null = null;
+  private fac: FactionDef | null = null;
   private rng: Rng;
   private waves = 0;
   private waveSize: number;
   private known = new Map<number, { x: number; y: number }>();
   private scoutIdx = 0;
   private workerTarget: number;
+  private lastThreat = -99999;
 
   constructor(player: number, difficulty: Difficulty, seed: number) {
     this.player = player;
@@ -83,6 +113,8 @@ export class AIController {
     if (state.tick % this.cfg.thinkEvery !== (this.player * 5) % this.cfg.thinkEvery) return [];
     const cmds: Command[] = [];
     const me = state.players[this.player]!;
+    const fac = (this.fac ??= FACTIONS[me.faction]);
+    const plan = (this.plan ??= FACTION_PLANS[me.faction]);
     const intel = this.gather(state);
     if (intel.buildings.length === 0) return cmds;
     let budget = me.ore;
@@ -91,78 +123,106 @@ export class AIController {
 
     this.rememberEnemies(state);
 
-    // ---- economy: keep harvesters busy
+    // ---- Directorate: unfinished structures need a Rig on them
+    if (fac.build === 'stay') this.resumeConstruction(state, intel, cmds);
+
+    // ---- economy: keep workers busy
     for (const w of intel.workers) {
       if (w.order) continue;
       const r = this.pickResource(state, intel, w);
       if (r) cmds.push({ t: 'gather', player: this.player, ids: [w.id], target: r.id });
     }
 
-    // ---- harvesters
+    // ---- workers
     const workerGoal = Math.min(this.workerTarget, 12 + 8 * intel.cores.filter((c) => c.built).length);
+    const workerCost = UNITS[fac.worker].cost;
     for (const core of intel.cores) {
       if (!core.built || core.prod.length >= 2) continue;
-      const total = intel.workers.length + (intel.pending.harvester ?? 0);
-      if (total >= workerGoal || budget < 50 || supplyFree < 1) break;
-      cmds.push({ t: 'train', player: this.player, id: core.id, u: 'harvester' });
-      intel.pending.harvester = (intel.pending.harvester ?? 0) + 1;
-      budget -= 50;
+      const total = intel.workers.length + (intel.pending[fac.worker] ?? 0);
+      if (total >= workerGoal || budget < workerCost || supplyFree < 1) break;
+      cmds.push({ t: 'train', player: this.player, id: core.id, u: fac.worker });
+      intel.pending[fac.worker] = (intel.pending[fac.worker] ?? 0) + 1;
+      budget -= workerCost;
       supplyFree -= 1;
     }
 
     // ---- supply
-    const garrisonsBuilt = intel.buildings.filter((b) => b.type === 'garrison' && b.built).length;
-    const habitatPending = intel.pending.habitat ?? 0;
-    if (me.supplyCap < MAX_SUPPLY && habitatPending === 0 && me.supplyCap - me.supplyUsed <= this.cfg.supplyBuffer + 2 * garrisonsBuilt) {
-      if (budget >= BUILDINGS.habitat.cost && this.tryBuild(state, intel, main, 'habitat', cmds)) budget -= BUILDINGS.habitat.cost;
+    const prodBuilt = intel.buildings.filter((b) => b.type === fac.production && b.built).length;
+    const supplyPending = intel.pending[fac.supply] ?? 0;
+    const supplyDef = BUILDINGS[fac.supply];
+    if (me.supplyCap < MAX_SUPPLY && supplyPending === 0 && me.supplyCap - me.supplyUsed <= this.cfg.supplyBuffer + 2 * prodBuilt) {
+      if (budget >= supplyDef.cost && this.tryBuild(state, intel, main, fac.supply, cmds)) budget -= supplyDef.cost;
     }
 
     // ---- production buildings
-    const garrisons = (intel.count.garrison ?? 0) + (intel.pending.garrison ?? 0);
+    const prodDef = BUILDINGS[fac.production];
+    const prodTarget = this.cfg.production + (this.difficulty === 'easy' ? 0 : plan.extraProduction);
+    const prods = (intel.count[fac.production] ?? 0) + (intel.pending[fac.production] ?? 0);
     if (
-      garrisons < this.cfg.garrisons &&
-      (intel.pending.garrison ?? 0) === 0 &&
-      intel.workers.length >= 9 + 3 * garrisons &&
-      budget >= BUILDINGS.garrison.cost
+      prods < prodTarget &&
+      (intel.pending[fac.production] ?? 0) === 0 &&
+      intel.workers.length >= 9 + 3 * Math.min(prods, 2) &&
+      budget >= prodDef.cost
     ) {
-      if (this.tryBuild(state, intel, main, 'garrison', cmds)) budget -= BUILDINGS.garrison.cost;
+      if (this.tryBuild(state, intel, main, fac.production, cmds)) budget -= prodDef.cost;
     }
 
     // ---- static defense
-    const turrets = (intel.count.turret ?? 0) + (intel.pending.turret ?? 0);
-    if (garrisonsBuilt > 0 && turrets < this.cfg.turrets && (intel.pending.turret ?? 0) === 0 && budget >= 150) {
-      if (this.tryBuild(state, intel, main, 'turret', cmds)) budget -= BUILDINGS.turret.cost;
+    const defDef = BUILDINGS[fac.defense];
+    const defenses = (intel.count[fac.defense] ?? 0) + (intel.pending[fac.defense] ?? 0);
+    if (prodBuilt > 0 && defenses < this.cfg.defenses && (intel.pending[fac.defense] ?? 0) === 0 && budget >= defDef.cost + 50) {
+      if (this.tryBuild(state, intel, main, fac.defense, cmds)) budget -= defDef.cost;
     }
 
-    // ---- expansion
+    // ---- expansion: save up for it unless the base is under attack
+    const mainDef = BUILDINGS[fac.main];
+    const builtMains = intel.cores.length;
+    const expandTime = this.cfg.expandAt + Math.max(0, builtMains - 1) * 5 * MIN;
+    let reserve = 0;
     if (
-      state.tick >= this.cfg.expandAt &&
-      intel.cores.length === 1 &&
-      (intel.pending.core ?? 0) === 0 &&
-      intel.workers.length >= workerGoal - 2 &&
-      budget >= BUILDINGS.core.cost + 50
+      state.tick >= expandTime &&
+      builtMains < 3 &&
+      (intel.pending[fac.main] ?? 0) === 0 &&
+      intel.workers.length >= workerGoal - 2
     ) {
-      const spot = this.expansionSpot(state, main);
-      const builder = this.pickBuilder(intel, spot ? spot.tx * SUB : main.x, spot ? spot.ty * SUB : main.y);
-      if (spot && builder) {
-        cmds.push({ t: 'build', player: this.player, id: builder.id, b: 'core', tx: spot.tx, ty: spot.ty });
-        budget -= BUILDINGS.core.cost;
-        this.workerTarget = this.cfg.workerTarget + 8;
+      if (budget >= mainDef.cost + 50) {
+        const spot = this.expansionSpot(state, main);
+        const builder = this.pickBuilder(intel, spot ? spot.tx * SUB : main.x, spot ? spot.ty * SUB : main.y);
+        if (spot && builder) {
+          cmds.push({ t: 'build', player: this.player, id: builder.id, b: fac.main, tx: spot.tx, ty: spot.ty });
+          budget -= mainDef.cost;
+          this.workerTarget = this.cfg.workerTarget + 8 * builtMains;
+        }
+      } else if (state.tick - this.lastThreat > 30 * TICK_RATE) {
+        reserve = mainDef.cost + 50;
       }
     }
 
+    // ---- more production when ore piles up
+    if (this.difficulty !== 'easy' && budget > 600 && prods < prodTarget + 3 && (intel.pending[fac.production] ?? 0) === 0) {
+      if (this.tryBuild(state, intel, main, fac.production, cmds)) budget -= prodDef.cost;
+    }
+
     // ---- upgrades
-    budget = this.upgrades(state, intel, main, garrisonsBuilt, budget, cmds);
+    budget = this.upgrades(state, intel, main, prodBuilt, budget, cmds);
 
     // ---- army production
-    const armyCount: Record<string, number> = { trooper: 0, warden: 0, lancer: 0 };
+    const mix = this.mix();
+    const armyCount: Record<string, number> = {};
     for (const u of intel.army) armyCount[u.type] = (armyCount[u.type] ?? 0) + 1;
-    for (const b of intel.buildings) for (const p of b.prod) if (p === 'trooper' || p === 'warden' || p === 'lancer') armyCount[p] = (armyCount[p] ?? 0) + 1;
+    for (const b of intel.buildings) for (const p of b.prod) if (p in mix) armyCount[p] = (armyCount[p] ?? 0) + 1;
     for (const g of intel.buildings) {
-      if (g.type !== 'garrison' || !g.built || g.prod.length >= 2) continue;
-      const choice = this.pickUnit(armyCount);
+      if (!g.built || g.prod.length >= 2) continue;
+      const trains = BUILDINGS[g.type as BuildingType].trains;
+      let choice: UnitType | null = null;
+      if (g.type === fac.production) choice = this.pickUnit(armyCount, trains);
+      else if (BUILDINGS[g.type as BuildingType].main && intel.workers.length >= workerGoal && budget >= 200) {
+        // Horde Warrens chip in with Raiders once the economy is saturated.
+        choice = trains.find((t) => !UNITS[t].worker && (mix[t] ?? 0) > 0) ?? null;
+      }
+      if (!choice) continue;
       const def = UNITS[choice];
-      if (budget < def.cost || supplyFree < def.supply) continue;
+      if (budget - reserve < def.cost || supplyFree < def.supply) continue;
       cmds.push({ t: 'train', player: this.player, id: g.id, u: choice });
       budget -= def.cost;
       supplyFree -= def.supply;
@@ -174,39 +234,66 @@ export class AIController {
     return cmds;
   }
 
-  /** Build a Forge when it is time, research in the configured order, and Heavy Haul at the Core. Returns the budget left. */
-  private upgrades(state: GameState, intel: Intel, main: Entity, garrisonsBuilt: number, budget: number, cmds: Command[]): number {
-    if (state.tick < this.cfg.forgeAt) return budget;
-    const forges = intel.buildings.filter((b) => b.type === 'forge');
-    if (!forges.length && garrisonsBuilt > 0 && (intel.pending.forge ?? 0) === 0 && budget >= BUILDINGS.forge.cost + 50) {
-      if (this.tryBuild(state, intel, main, 'forge', cmds)) budget -= BUILDINGS.forge.cost;
+  private mix(): Partial<Record<UnitType, number>> {
+    return this.difficulty === 'easy' ? this.plan!.easyMix : this.plan!.mix;
+  }
+
+  /** Build the tech building when it is time, research in the faction's order, and the carry upgrade at the main. Returns the budget left. */
+  private upgrades(state: GameState, intel: Intel, main: Entity, prodBuilt: number, budget: number, cmds: Command[]): number {
+    if (state.tick < this.cfg.techAt) return budget;
+    const fac = this.fac!;
+    const techDef = BUILDINGS[fac.tech];
+    const techs = intel.buildings.filter((b) => b.type === fac.tech);
+    if (!techs.length && prodBuilt > 0 && (intel.pending[fac.tech] ?? 0) === 0 && budget >= techDef.cost + 50) {
+      if (this.tryBuild(state, intel, main, fac.tech, cmds)) budget -= techDef.cost;
     }
     const reserve = 100;
-    const forge = forges.find((f) => f.built && f.prod.length === 0);
-    if (forge) {
+    const mix = this.mix();
+    const tech = techs.find((f) => f.built && f.prod.length === 0);
+    if (tech) {
       const seen: Partial<Record<UpgradeId, number>> = {};
-      for (const id of this.cfg.research) {
+      for (const id of this.plan!.research) {
         seen[id] = (seen[id] ?? 0) + 1;
         if (level(state, this.player, id) >= seen[id]! || researching(state, this.player, id)) continue;
         if (level(state, this.player, id) >= UPGRADES[id].levels) continue;
-        if ((id === 'cluster' && this.cfg.mix.lancer === 0) || (id === 'servos' && this.cfg.mix.warden === 0)) continue;
+        const eff = UPGRADES[id].effect;
+        if ('unit' in eff && !(mix[eff.unit] ?? 0)) continue;
         const cost = itemCost(state, this.player, id);
         if (budget >= cost + reserve) {
-          cmds.push({ t: 'research', player: this.player, id: forge.id, up: id });
+          cmds.push({ t: 'research', player: this.player, id: tech.id, up: id });
           budget -= cost;
         }
         break;
       }
     }
+    const haul = BUILDINGS[fac.main].researches[0];
     const core = intel.cores.find((c) => c.built && c.prod.length === 0);
-    if (core && intel.workers.length >= 14 && level(state, this.player, 'haul') === 0 && !researching(state, this.player, 'haul')) {
-      const cost = itemCost(state, this.player, 'haul');
+    if (haul && core && intel.workers.length >= 14 && level(state, this.player, haul) === 0 && !researching(state, this.player, haul)) {
+      const cost = itemCost(state, this.player, haul);
       if (budget >= cost + reserve) {
-        cmds.push({ t: 'research', player: this.player, id: core.id, up: 'haul' });
+        cmds.push({ t: 'research', player: this.player, id: core.id, up: haul });
         budget -= cost;
       }
     }
     return budget;
+  }
+
+  /** Send a Rig to any unfinished structure nobody is working on, and to badly damaged ones in quiet times. */
+  private resumeConstruction(state: GameState, intel: Intel, cmds: Command[]): void {
+    const busy = new Set<number>();
+    for (const w of intel.workers) if (w.order?.k === 'repair') busy.add(w.order.target);
+    for (const b of intel.buildings) {
+      // Damaged structures get a Rig once nothing has hit them for ten seconds.
+      const needs = !b.built || (b.hp * 2 < b.maxHp && state.tick - b.lastHit > 10 * TICK_RATE);
+      if (!needs || busy.has(b.id)) continue;
+      const w = this.pickBuilder(intel, b.x, b.y);
+      if (!w) return;
+      cmds.push({ t: 'repair', player: this.player, ids: [w.id], target: b.id });
+      const res = w.order?.k === 'gather' ? w.order.target : 0;
+      if (res) cmds.push({ t: 'gather', player: this.player, ids: [w.id], target: res, queue: true });
+      busy.add(b.id);
+      w.order = { k: 'repair', target: b.id };
+    }
   }
 
   private gather(state: GameState): Intel {
@@ -214,14 +301,14 @@ export class AIController {
     for (const e of state.entities.values()) {
       if (e.dead || e.owner !== this.player) continue;
       if (e.kind === 'unit') {
-        if (e.type === 'harvester') {
+        if (isWorker(e.type)) {
           intel.workers.push(e);
           const all = e.order ? [e.order, ...e.queue] : [];
           for (const o of all) if (o.k === 'build') intel.pending[o.b] = (intel.pending[o.b] ?? 0) + 1;
         } else intel.army.push(e);
       } else if (e.kind === 'building') {
         intel.buildings.push(e);
-        if (e.type === 'core') intel.cores.push(e);
+        if (BUILDINGS[e.type as BuildingType].main) intel.cores.push(e);
         if (e.built) intel.count[e.type] = (intel.count[e.type] ?? 0) + 1;
         else intel.pending[e.type] = (intel.pending[e.type] ?? 0) + 1;
         for (const u of e.prod) intel.pending[u] = (intel.pending[u] ?? 0) + 1;
@@ -268,7 +355,7 @@ export class AIController {
     let best: Entity | null = null;
     let bestD = Infinity;
     for (const w of intel.workers) {
-      if (w.order?.k === 'build') continue;
+      if (w.order?.k === 'build' || w.order?.k === 'repair') continue;
       if (w.order?.k === 'gather' && w.carrying > 0) continue;
       const d = dist2(w.x, w.y, x, y);
       if (d < bestD) {
@@ -276,12 +363,20 @@ export class AIController {
         best = w;
       }
     }
-    return best ?? intel.workers.find((w) => w.order?.k !== 'build') ?? null;
+    return best ?? intel.workers.find((w) => w.order?.k !== 'build' && w.order?.k !== 'repair') ?? null;
   }
 
   private tryBuild(state: GameState, intel: Intel, main: Entity, type: BuildingType, cmds: Command[]): boolean {
     const spot = this.findSpot(state, main, type);
-    if (!spot) return false;
+    if (!spot) {
+      // Synod: no powered room left, so put down another Conduit.
+      const fac = this.fac!;
+      if (BUILDINGS[type].needsPower && type !== fac.supply && (intel.pending[fac.supply] ?? 0) === 0
+        && state.players[this.player]!.ore >= BUILDINGS[fac.supply].cost + BUILDINGS[type].cost) {
+        return this.tryBuild(state, intel, main, fac.supply, cmds) && false;
+      }
+      return false;
+    }
     const builder = this.pickBuilder(intel, spot.tx * SUB, spot.ty * SUB);
     if (!builder) return false;
     cmds.push({ t: 'build', player: this.player, id: builder.id, b: type, tx: spot.tx, ty: spot.ty });
@@ -291,9 +386,19 @@ export class AIController {
     return true;
   }
 
-  /** Spiral out from a point on the far side of the core from its ore line. */
+  /** Spiral out from a point on the far side of the core from its ore line (or from a Conduit, for powered Synod structures). */
   private findSpot(state: GameState, main: Entity, type: BuildingType): { tx: number; ty: number } | null {
     const def = BUILDINGS[type];
+    if (def.needsPower) {
+      const conduits = [...state.entities.values()]
+        .filter((e) => !e.dead && e.owner === this.player && e.built && BUILDINGS[e.type as BuildingType]?.power > 0)
+        .sort((a, b) => dist2(a.x, a.y, main.x, main.y) - dist2(b.x, b.y, main.x, main.y));
+      for (const c of conduits) {
+        const spot = this.spiral(state, Math.floor(c.x / SUB), Math.floor(c.y / SUB), type, 6);
+        if (spot) return spot;
+      }
+      return null;
+    }
     let ox = 0;
     let oy = 0;
     let n = 0;
@@ -310,21 +415,24 @@ export class AIController {
       const vx = main.x - Math.trunc(ox / n);
       const vy = main.y - Math.trunc(oy / n);
       const len = isqrt(vx * vx + vy * vy) || 1;
-      const reach = type === 'turret' ? -3 * SUB : 5 * SUB;
+      const reach = def.damage > 0 ? -3 * SUB : 5 * SUB;
       ax += Math.trunc((vx * reach) / len);
       ay += Math.trunc((vy * reach) / len);
     }
-    const cx = Math.floor(ax / SUB);
-    const cy = Math.floor(ay / SUB);
+    return this.spiral(state, Math.floor(ax / SUB), Math.floor(ay / SUB), type, 16);
+  }
+
+  private spiral(state: GameState, cx: number, cy: number, type: BuildingType, maxR: number): { tx: number; ty: number } | null {
+    const def = BUILDINGS[type];
     const { w } = state.map;
-    for (let r = 0; r <= 16; r++) {
+    for (let r = 0; r <= maxR; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
           const tx = cx + dx - Math.floor(def.w / 2);
           const ty = cy + dy - Math.floor(def.h / 2);
           if (!canPlace(state, this.player, type, tx, ty).ok) continue;
-          if (!this.hasMargin(state, tx, ty, def.w, def.h, w, type !== 'turret')) continue;
+          if (!this.hasMargin(state, tx, ty, def.w, def.h, w, def.damage === 0)) continue;
           return { tx, ty };
         }
       }
@@ -353,7 +461,7 @@ export class AIController {
     let best: { tx: number; ty: number } | null = null;
     let bestD = Infinity;
     for (const s of state.expansions) {
-      if (!canPlace(state, this.player, 'core', s.tx, s.ty).ok) continue;
+      if (!canPlace(state, this.player, this.fac!.main, s.tx, s.ty).ok) continue;
       const x = (s.tx + 2) * SUB;
       const y = (s.ty + 1) * SUB;
       // Prefer spots near home and away from the closest enemy.
@@ -368,13 +476,14 @@ export class AIController {
     return best;
   }
 
-  private pickUnit(count: Record<string, number>): UnitType {
-    const mix = this.cfg.mix;
-    let best: UnitType = 'trooper';
+  private pickUnit(count: Record<string, number>, trains: UnitType[]): UnitType | null {
+    const mix = this.mix();
+    let best: UnitType | null = null;
     let bestRatio = Infinity;
-    for (const t of ['trooper', 'warden', 'lancer'] as const) {
-      if (mix[t] <= 0) continue;
-      const ratio = (count[t] ?? 0) / mix[t];
+    for (const t of trains) {
+      const m = mix[t] ?? 0;
+      if (m <= 0) continue;
+      const ratio = (count[t] ?? 0) / m;
       if (ratio < bestRatio) {
         bestRatio = ratio;
         best = t;
@@ -429,6 +538,7 @@ export class AIController {
     }
 
     if (threat) {
+      this.lastThreat = state.tick;
       const defenders = home.filter((u) => !u.target && u.order?.k !== 'attackMove').map((u) => u.id);
       if (defenders.length) cmds.push({ t: 'attackMove', player: this.player, ids: defenders, x: threat.x, y: threat.y });
       // Pull back nearby field units if the base is under real pressure.

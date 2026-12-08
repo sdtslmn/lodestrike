@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateMap } from '../src/sim/map';
+import { MAP_IDS, generateMap } from '../src/sim/map';
 
 function reachable(walk: Uint8Array, w: number, h: number, sx: number, sy: number): Uint8Array {
   const seen = new Uint8Array(w * h);
@@ -29,10 +29,10 @@ describe('map generation', () => {
   it('differs between seeds', () => {
     expect(Array.from(generateMap(1).map.tiles)).not.toEqual(Array.from(generateMap(2).map.tiles));
   });
-  it('is mirrored four ways and fully connected', () => {
-    for (const players of [2, 4]) {
+  it('every map type is mirrored four ways and fully connected', () => {
+    for (const type of MAP_IDS) for (const players of [2, 4]) {
       for (const seed of [1, 7, 42, 1337, 98765]) {
-        const g = generateMap(seed, players);
+        const g = generateMap(seed, players, type);
         const { w, h, tiles, walk } = g.map;
         expect(w).toBe(players === 2 ? 96 : 128);
         for (let y = 0; y < h; y++) {
@@ -49,5 +49,13 @@ describe('map generation', () => {
         expect(g.ore.length).toBe(4 * (8 + 6 + 6));
       }
     }
+  });
+  it('map types look different from each other', () => {
+    const water = (t: Uint8Array) => t.filter((v) => v === 3).length;
+    const rock = (t: Uint8Array) => t.filter((v) => v === 4).length;
+    const gens = Object.fromEntries(MAP_IDS.map((m) => [m, generateMap(5, 2, m).map.tiles]));
+    expect(rock(gens.canyons!)).toBeGreaterThan(rock(gens.plains!) * 2);
+    expect(water(gens.crater!)).toBeGreaterThan(water(gens.plains!) * 2);
+    expect(water(gens.rivers!)).toBeGreaterThan(water(gens.plains!));
   });
 });

@@ -48,14 +48,15 @@ interface Msg {
 function simulate(opts: { seed: number; dropPlayer?: number; dropAt?: number; ticks: number }) {
   const config: MatchConfig = {
     seed: 99,
+    map: 'frontier',
     speed: 1,
     online: true,
     delay: 4,
     players: [
-      { kind: 'human', name: 'host', team: 0, difficulty: 'normal', color: 0 },
-      { kind: 'human', name: 'a', team: 1, difficulty: 'normal', color: 1 },
-      { kind: 'human', name: 'b', team: 2, difficulty: 'normal', color: 2 },
-      { kind: 'bot', name: 'bot', team: 3, difficulty: 'normal', color: 3 },
+      { kind: 'human', name: 'host', team: 0, difficulty: 'normal', faction: 'directorate', color: 0 },
+      { kind: 'human', name: 'a', team: 1, difficulty: 'normal', faction: 'directorate', color: 1 },
+      { kind: 'human', name: 'b', team: 2, difficulty: 'normal', faction: 'directorate', color: 2 },
+      { kind: 'bot', name: 'bot', team: 3, difficulty: 'normal', faction: 'directorate', color: 3 },
     ],
   };
   const rng = new Rng(opts.seed);
