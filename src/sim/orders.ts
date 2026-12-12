@@ -1,5 +1,5 @@
 import { SUB } from '../config';
-import { BUILDINGS, FACTIONS, INTERACT, LEASH, MINE_TICKS, UNITS, isBuildingType, isWorker } from './defs';
+import { BUILDINGS, FACTIONS, INTERACT, LEASH, MINE_TICKS, UNITS, domainOf, isBuildingType, isWorker, requirementFor } from './defs';
 import { buildingArmor, carryAmount, shieldArmor, unitArmor, unitDamage, unitRange, unitSplash } from './stats';
 import { dist, gap, rectDist, rectDistRaw } from './math';
 import type { Entity, GameState, Order, UnitType } from './types';
@@ -115,7 +115,22 @@ function startOrder(state: GameState, e: Entity): void {
 // ---------------------------------------------------------------- combat
 
 export function validTarget(state: GameState, e: Entity, t: Entity | undefined): t is Entity {
-  return !!t && !t.dead && isHostile(state, e.owner, t);
+  return !!t && !t.dead && isHostile(state, e.owner, t) && canHit(e, t);
+}
+
+/**
+ * Who can hit whom. Defenses hit everything. Aircraft can only be hit by units
+ * with guns that point up. Melee fighters only reach their own kind (land, sea
+ * or air) and structures. Bombers and the like only hit the surface.
+ */
+export function canHit(e: Entity, t: Entity): boolean {
+  if (e.kind === 'building') return true;
+  const d = UNITS[e.type as UnitType];
+  const td = domainOf(t.type);
+  if (td === 'air') return d.hitsAir;
+  if (!d.hitsSurface) return false;
+  if (d.weapon === 'melee' && t.kind === 'unit' && td !== d.domain) return false;
+  return true;
 }
 
 function targetPriority(t: Entity): number {
@@ -129,10 +144,13 @@ export function acquire(state: GameState, e: Entity, radius: number): Entity | n
   state.spatial.query(e.x, e.y, radius + 3 * SUB, scratch);
   let best: Entity | null = null;
   let bestScore = Infinity;
+  // Ships do not go looking for targets inland: they only take what is already in reach from the water.
+  const coastal = e.kind === 'unit' && domainOf(e.type) === 'water' ? unitRange(state, e) + SUB / 2 : -1;
   for (const c of scratch) {
-    if (c.dead || !isHostile(state, e.owner, c)) continue;
+    if (c.dead || !isHostile(state, e.owner, c) || !canHit(e, c)) continue;
     const g = gap(e, c);
     if (g > radius) continue;
+    if (coastal >= 0 && domainOf(c.type) !== 'water' && g > coastal) continue;
     if (!entityVisibleTo(state, e.owner, c)) continue;
     const score = targetPriority(c) * 1e7 + g;
     if (score < bestScore) {
@@ -205,6 +223,8 @@ function applyDamage(state: GameState, srcId: number, srcOwner: number, t: Entit
   for (const a of scratch) {
     if (a.dead || a.owner !== t.owner || a.kind !== 'unit' || isWorker(a.type)) continue;
     if (a.order || a.target) continue;
+    const src = state.entities.get(srcId);
+    if (src && !canHit(a, src)) continue;
     if (dist(a.x, a.y, t.x, t.y) > 6 * SUB) continue;
     a.target = srcId;
     a.homeX = a.x;
@@ -225,7 +245,9 @@ function fire(state: GameState, e: Entity, t: Entity): void {
     state.spatial.query(tx, ty, splash + SUB, scratch);
     const hits = scratch.slice();
     for (const o of hits) {
-      if (o === t || o.dead || !isHostile(state, e.owner, o)) continue;
+      if (o === t || o.dead || !isHostile(state, e.owner, o) || !canHit(e, o)) continue;
+      // Splash stays in its layer: bombs hit the ground, flak bursts hit the air.
+      if ((domainOf(o.type) === 'air') !== (domainOf(t.type) === 'air')) continue;
       const d = o.kind === 'unit' ? Math.max(0, dist(o.x, o.y, tx, ty) - o.r) : rectDist(o, tx, ty);
       if (d <= splash) damage(state, e, o, Math.floor(dmg / 2));
     }
@@ -240,7 +262,7 @@ function engage(state: GameState, e: Entity, t: Entity, allowMove: boolean): voi
     if (e.cooldown === 0) fire(state, e, t);
   } else if (allowMove) {
     if (!e.moving || (state.tick + e.id) % 10 === 0) {
-      const p = approachPoint(state, t, e.x, e.y);
+      const p = approachPoint(state, t, e.x, e.y, domainOf(e.type));
       requestPath(e, p.x, p.y);
       e.chasing = true;
     }
@@ -488,8 +510,9 @@ function build(state: GameState, e: Entity, o: Extract<Order, { k: 'build' }>): 
       nextOrder(state, e);
       return;
     }
-    if (def.requires && !hasBuilt(state, e.owner, def.requires)) {
-      pushMessage(state, e.owner, `${def.name} requires a ${BUILDINGS[def.requires].name}`);
+    const req = requirementFor(o.b, state.mode);
+    if (req && !hasBuilt(state, e.owner, req)) {
+      pushMessage(state, e.owner, `${def.name} requires a ${BUILDINGS[req].name}`);
       nextOrder(state, e);
       return;
     }
@@ -559,7 +582,7 @@ export function hasBuilt(state: GameState, owner: number, type: string): boolean
 export function pushUnitsOut(state: GameState, b: Entity): void {
   const x0 = b.tx * SUB, y0 = b.ty * SUB, x1 = (b.tx + b.w) * SUB, y1 = (b.ty + b.h) * SUB;
   for (const u of state.entities.values()) {
-    if (u.dead || u.kind !== 'unit') continue;
+    if (u.dead || u.kind !== 'unit' || domainOf(u.type) !== 'ground') continue;
     if (u.x < x0 || u.x >= x1 || u.y < y0 || u.y >= y1) continue;
     const n = nearestPassable(state, tileAt(u.x), tileAt(u.y), 6);
     if (!n) continue;

@@ -56,6 +56,8 @@ export class Renderer {
   private decals = new Graphics();
   private scorches: { x: number; y: number; r: number; t0: number }[] = [];
   private entityLayer = new Container();
+  /** Aircraft fly above structures and ground units. */
+  private airLayer = new Container();
   private bars = new Graphics();
   private fx = new Graphics();
   private fogSprite: Sprite | null = null;
@@ -87,7 +89,7 @@ export class Renderer {
     initIcons(this.app.renderer);
     this.app.stage.eventMode = 'none';
     this.app.stage.interactiveChildren = false;
-    this.world.addChild(this.grid, this.decals, this.ground, this.entityLayer, this.bars, this.fx);
+    this.world.addChild(this.grid, this.decals, this.ground, this.entityLayer, this.airLayer, this.bars, this.fx);
     this.app.stage.addChild(this.world, this.screen);
   }
 
@@ -285,7 +287,7 @@ export class Renderer {
       root, body, extra, sprite, type: e.type, owner: e.owner, built: e.built, facing: 0,
       walk: 0, lastX: px(e.x), lastY: px(e.y), fireT: -1e9, legBlend: 0, ghost: null,
     };
-    this.entityLayer.addChild(root);
+    (sprite?.air ? this.airLayer : this.entityLayer).addChild(root);
     this.views.set(e.id, v);
     return v;
   }
@@ -334,6 +336,10 @@ export class Renderer {
         if ((e.order?.k === 'gather' || e.order?.k === 'repair') && e.phase === 1 && isWorker(e.type)) sp.weapon.x = Math.sin(now / 45) * sp.recoil;
       }
       if (sp.flash) sp.flash.visible = now - v.fireT < 70;
+      if (sp.wake) sp.wake.alpha = v.legBlend;
+      if (sp.rotor) sp.rotor.rotation = now / 28;
+      // Aircraft bob a little as they hover.
+      if (sp.air) sp.body.y = Math.sin(now / 420 + e.id) * 1.6;
       // Brief flash when hit.
       sp.body.alpha = state.tick - e.lastHit <= 1 && now % 120 < 60 ? 0.55 : 1;
     } else if (e.kind === 'building') {

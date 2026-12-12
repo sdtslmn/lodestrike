@@ -5,7 +5,7 @@ import type { MatchConfig } from '../match';
 import { FACTION_IDS } from '../sim/defs';
 import { MAP_IDS } from '../sim/map';
 import { Rng } from '../sim/rng';
-import type { Command, FactionId, MapType } from '../sim/types';
+import type { Command, FactionId, GameMode, MapType } from '../sim/types';
 
 export type FactionPick = FactionId | 'random';
 export type MapPick = MapType | 'random';
@@ -22,6 +22,7 @@ export interface LobbySlot {
 export interface LobbyState {
   seed: number;
   speed: number;
+  mode: GameMode;
   map: MapPick;
   slots: LobbySlot[];
 }
@@ -118,10 +119,12 @@ export function configFromLobby(l: LobbyState, online: boolean): MatchConfig {
   const cap = (d: string): string => d[0]!.toUpperCase() + d.slice(1);
   // Random picks are settled here, once, so every peer gets the same answer in the start message.
   const rng = new Rng((l.seed * 2654435761) ^ (Date.now() & 0xffff));
-  const map = l.map === 'random' || !l.map ? MAP_IDS[rng.int(MAP_IDS.length)]! : l.map;
+  const mode = l.mode ?? 'classic';
+  const map = mode === 'naval' ? 'islands' : l.map === 'random' || !l.map || l.map === 'islands' ? MAP_IDS[rng.int(MAP_IDS.length)]! : l.map;
   return {
     seed: l.seed,
     speed: l.speed,
+    mode,
     map,
     online,
     delay: online ? ONLINE_DELAY : 0,
@@ -213,6 +216,7 @@ export class HostSession extends BaseSession {
     this.lobby = {
       seed: Math.floor(Math.random() * 1_000_000),
       speed: 1,
+      mode: 'classic',
       map: 'random',
       slots: [emptySlot('human', 0, hostName), emptySlot('open', 1), emptySlot('closed', 2), emptySlot('closed', 3)],
     };

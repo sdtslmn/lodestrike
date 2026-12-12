@@ -49,6 +49,7 @@ function simulate(opts: { seed: number; dropPlayer?: number; dropAt?: number; ti
   const config: MatchConfig = {
     seed: 99,
     map: 'frontier',
+    mode: 'classic',
     speed: 1,
     online: true,
     delay: 4,

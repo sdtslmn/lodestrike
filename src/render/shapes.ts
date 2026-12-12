@@ -19,13 +19,14 @@ const OUTLINE = 0x0b0e12;
 
 const PALE = 0xe4e9f0;
 const GLOW = 0x7fe8ff;
+const VISOR_B = 0x9fe8ff;
 const RUST = 0x9a5a2c;
 const SCRAP = 0x6f6a62;
 
 type Look = 'steel' | 'scrap' | 'pale';
 const LOOK: Partial<Record<EntityType, Look>> = {
-  warren: 'scrap', den: 'scrap', pit: 'scrap', spiker: 'scrap', scrapyard: 'scrap',
-  sanctum: 'pale', conduit: 'pale', gate: 'pale', bastion: 'pale', archive: 'pale',
+  warren: 'scrap', den: 'scrap', pit: 'scrap', spiker: 'scrap', scrapyard: 'scrap', wharf: 'scrap', roost: 'scrap',
+  sanctum: 'pale', conduit: 'pale', gate: 'pale', bastion: 'pale', archive: 'pale', tidegate: 'pale', skygate: 'pale',
 };
 
 /** Buildings are drawn centered on (0,0) with pixel width w and height h. */
@@ -220,6 +221,72 @@ export function drawBuilding(g: Graphics, type: EntityType, color: number, w: nu
         g.rect(hw * x - 3, hh * 0.16, 6, hh * 0.24).fill(built ? GLOW : 0x4a7d8c);
       }
       g.circle(0, 0, m * 0.2).fill(0xdfe6ee).stroke({ width: 1, color: OUTLINE });
+      break;
+    }
+
+    // ---------------------------------------------------------------- Docks and airfields
+    case 'shipyard': {
+      // Slipway with a hull on the stocks and a gantry crane.
+      g.roundRect(-hw * 0.78, -hh * 0.5, hw * 1.56, hh * 1.0, 4).fill(0x1d4a5c).stroke({ width: 1.5, color: OUTLINE });
+      g.poly([-hw * 0.55, -hh * 0.22, hw * 0.35, -hh * 0.26, hw * 0.6, 0, hw * 0.35, hh * 0.26, -hw * 0.55, hh * 0.22], true).fill(built ? 0x8d98a5 : 0x5d6670).stroke({ width: 1, color: OUTLINE });
+      g.rect(-hw * 0.4, -hh * 0.06, hw * 0.7, hh * 0.12).fill(c);
+      g.rect(-hw * 0.9, -hh * 0.86, hw * 1.8, hh * 0.18).fill(c).stroke({ width: 1, color: OUTLINE });
+      g.moveTo(hw * 0.5, -hh * 0.86).lineTo(hw * 0.5, hh * 0.6).stroke({ width: 3, color: built ? 0xf0b429 : 0x7a6020 });
+      g.moveTo(-hw * 0.6, -hh * 0.86).lineTo(-hw * 0.6, hh * 0.6).stroke({ width: 3, color: built ? 0xf0b429 : 0x7a6020 });
+      break;
+    }
+    case 'wharf': {
+      // Plank pier, scrap crane and barrels.
+      for (let i = 0; i < 6; i++) g.rect(-hw * 0.82 + i * hw * 0.29, -hh * 0.75, hw * 0.25, hh * 1.5).fill(i % 2 ? 0x7a5232 : 0x6b4a2c).stroke({ width: 1, color: 0x3d2a1b });
+      g.rect(-hw * 0.82, -hh * 0.75, hw * 1.64, hh * 0.2).fill(c);
+      for (const [x, y] of [[-0.55, 0.45], [-0.3, 0.5], [-0.42, 0.2]]) g.circle(hw * x!, hh * y!, m * 0.11).fill(0x8a3a24).stroke({ width: 1, color: OUTLINE });
+      g.moveTo(hw * 0.1, hh * 0.6).lineTo(hw * 0.65, -hh * 0.5).stroke({ width: 3, color: built ? RUST : 0x5a3a22 });
+      g.moveTo(hw * 0.65, -hh * 0.5).lineTo(hw * 0.65, -hh * 0.1).stroke({ width: 1, color: 0x2a2a2a });
+      break;
+    }
+    case 'tidegate': {
+      // Pale arch over a glowing channel.
+      g.roundRect(-hw * 0.7, -hh * 0.45, hw * 1.4, hh * 0.9, 6).fill(built ? 0x1d4a5c : 0x2a333e).stroke({ width: 2, color: c });
+      if (built) for (let i = 0; i < 3; i++) g.moveTo(-hw * 0.6, -hh * 0.2 + i * hh * 0.2).quadraticCurveTo(0, -hh * 0.3 + i * hh * 0.2, hw * 0.6, -hh * 0.2 + i * hh * 0.2).stroke({ width: 1.5, color: GLOW, alpha: 0.7 });
+      for (const sy of [-1, 1]) {
+        g.roundRect(-hw * 0.85, sy * hh * 0.7 - hh * 0.14, hw * 1.7, hh * 0.28, 5).fill(PALE).stroke({ width: 1.5, color: OUTLINE });
+        g.rect(-hw * 0.6, sy * hh * 0.7 - 2, hw * 1.2, 4).fill(built ? GLOW : 0x4a7d8c);
+      }
+      break;
+    }
+    case 'airfield': {
+      // Runway with centre markings, a hangar and a control tower.
+      g.rect(-hw * 0.95, -hh * 0.2, hw * 1.9, hh * 0.62).fill(0x2a2e34).stroke({ width: 1, color: OUTLINE });
+      for (let x = -hw * 0.8; x < hw * 0.8; x += 14) g.rect(x, hh * 0.08, 8, 2).fill(0xdfe6ee);
+      g.rect(-hw * 0.95, -hh * 0.2, 6, hh * 0.62).fill(c);
+      g.roundRect(-hw * 0.9, -hh * 0.88, hw * 0.9, hh * 0.58, 4).fill(0x5d6670).stroke({ width: 1.5, color: OUTLINE });
+      for (let x = -hw * 0.85; x < -hw * 0.05; x += 6) g.moveTo(x, -hh * 0.86).lineTo(x, -hh * 0.32).stroke({ width: 1, color: 0x4a525c });
+      g.rect(-hw * 0.9, -hh * 0.88, hw * 0.9, hh * 0.12).fill(c);
+      g.circle(hw * 0.6, -hh * 0.6, m * 0.24).fill(0x3a4048).stroke({ width: 1.5, color: OUTLINE });
+      g.circle(hw * 0.6, -hh * 0.6, m * 0.13).fill(built ? VISOR_B : 0x3a4048);
+      break;
+    }
+    case 'roost': {
+      // Scrap landing pad with a windsock.
+      g.circle(0, hh * 0.05, m * 0.72).fill(0x55514b).stroke({ width: 2, color: OUTLINE });
+      g.circle(0, hh * 0.05, m * 0.52).stroke({ width: 3, color: c });
+      g.moveTo(-m * 0.2, -m * 0.2 + hh * 0.05).lineTo(-m * 0.2, m * 0.25 + hh * 0.05).moveTo(m * 0.2, -m * 0.2 + hh * 0.05).lineTo(m * 0.2, m * 0.25 + hh * 0.05)
+        .moveTo(-m * 0.2, hh * 0.05).lineTo(m * 0.2, hh * 0.05).stroke({ width: 3, color: 0xdfe6ee });
+      for (const [x, y] of [[-0.75, -0.7], [0.62, 0.62], [-0.7, 0.62]]) g.rect(hw * x!, hh * y!, hw * 0.2, hh * 0.18).fill(RUST).stroke({ width: 1, color: OUTLINE });
+      g.moveTo(hw * 0.72, -hh * 0.8).lineTo(hw * 0.72, -hh * 0.35).stroke({ width: 2, color: 0x2a2018 });
+      g.poly([hw * 0.72, -hh * 0.8, hw * 0.98, -hh * 0.72, hw * 0.72, -hh * 0.64], true).fill(0xff8a3d);
+      break;
+    }
+    case 'skygate': {
+      // Floating ring held up by three pylons.
+      g.circle(0, 0, m * 0.78).fill(0xc9d2de).stroke({ width: 2, color: OUTLINE });
+      g.circle(0, 0, m * 0.55).stroke({ width: 5, color: built ? GLOW : 0x4a7d8c, alpha: built ? 0.8 : 1 });
+      g.circle(0, 0, m * 0.55).stroke({ width: 1.5, color: c });
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+        g.circle(Math.cos(a) * m * 0.78, Math.sin(a) * m * 0.78, m * 0.13).fill(PALE).stroke({ width: 1.2, color: OUTLINE });
+        g.circle(Math.cos(a) * m * 0.78, Math.sin(a) * m * 0.78, m * 0.06).fill(built ? GLOW : 0x4a7d8c);
+      }
       break;
     }
   }

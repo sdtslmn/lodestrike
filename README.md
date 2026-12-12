@@ -2,7 +2,7 @@
 
 A real-time strategy game that runs in the browser, written in TypeScript.
 
-Pick one of three factions that play nothing alike, mine ore, build a base and break the enemy's. Play against bots, against other people online, or both: up to four players per match in 1v1, 2v2 or free-for-all, on five kinds of map.
+Pick one of three factions that play nothing alike, mine ore, build a base and break the enemy's. Fight on land, at sea or in the air. Play against bots, against other people online, or both: up to four players per match in 1v1, 2v2 or free-for-all, on six kinds of map.
 
 **Play it now:** https://sdtslmn.github.io/riftclash/
 
@@ -72,7 +72,7 @@ Structures: Sanctum (400), Conduit (100, +8 supply, power), Gate (150), Bastion 
 
 ## Maps
 
-Every map is mirrored four ways, so all starts are fair. Pick one in the lobby, with a live preview, or leave it on Random.
+Every map is mirrored four ways, so all starts are fair. Pick one in the lobby, with a live preview, or leave it on Random. Naval War always uses the Archipelago.
 
 | Map | What it plays like |
 | --- | --- |
@@ -81,10 +81,35 @@ Every map is mirrored four ways, so all starts are fair. Pick one in the lobby, 
 | Twin Rivers | Two rivers split the map. Cross at the fords or the middle |
 | Canyons | Rock walls and narrow passes. Easy to defend |
 | Crater Lake | A great lake fills the middle. Fight around the rim |
+| Archipelago | One island per player in open sea. Naval War only |
+
+## Game modes
+
+Pick a mode in the lobby. Workers, ore, supply, defenses and upgrades work the same way in all three; what changes is the army and where it fights.
+
+| Mode | What it plays like |
+| --- | --- |
+| Classic | Land war with the full ground armies described above |
+| Naval War | Each player holds an island on the Archipelago map. Armies are ships, built at a dock that has to sit on the coast. Ships cannot land, so long-range ships shell the coast and defenses hold the shore |
+| Air War | Armies are aircraft, built at an airfield. They fly straight over water and rock. Bombers and airships hit only the ground, fighters hit both, and defenses shoot back |
+
+Each faction keeps its own character at sea and in the air: the Directorate is solid and well armed, the Horde is cheap and fast, the Synod is shielded and costly. Balanced the same way as Classic. Over 64 bot games per pairing, overall win rates came out at 53 / 45 / 52% (Directorate / Horde / Synod) in Naval War and 53 / 50 / 47% in Air War.
+
+![Ships off the coast in Naval War](docs/naval.png)
+
+| Faction | Dock | Ships | Airfield | Aircraft |
+| --- | --- | --- | --- | --- |
+| Directorate | Shipyard (150) | Cutter (60), Destroyer (125), Monitor (150, range 11) | Airfield (150) | Interceptor (65), Gunship (125), Bomber (150) |
+| Horde | Wharf (115) | Ram Skiff (35, melee), Junk Gunboat (50), Mortar Barge (110, range 11) | Roost (115) | Buzzer (40), Junk Copter (55), Fire Blimp (110) |
+| Synod | Tide Gate (150) | Skimmer (90), Tidewall (110), Leviathan (175, range 11) | Sky Gate (150) | Wisp (80), Seraph (110), Sky Arbiter (175) |
+
+![Aircraft of the three factions in Air War](docs/air.png)
+
+A player who has lost every unit and has no way left to build more is out, so a base stranded on an island cannot hold a naval game up forever.
 
 ## Bots and rivals
 
-![The lobby: factions, teams and map](docs/lobby.png)
+![The lobby: mode, factions, teams and map](docs/lobby.png)
 
 Every match has four slots. Each slot can be you, a bot (Easy, Normal or Hard), an open seat for another player, or closed, and each player picks a faction or Random. Put players on teams for 2v2 or 3v1, or leave everyone on their own team for a free-for-all. Teammates share vision.
 
@@ -98,7 +123,7 @@ Every match has four slots. Each slot can be you, a bot (Easy, Normal or Hard), 
 - A few very strict corporate or mobile networks block peer-to-peer traffic. If players cannot connect, try another network.
 - To use your own signaling server instead of the PeerJS cloud: run `npm run peer` (or any PeerJS server) and open the game with `?peer=host:port`.
 
-Bots play all three factions. Easy builds slowly, attacks late and never upgrades. Normal expands, sends waves from about four minutes in and researches from around six minutes. Hard builds more production, attacks early, expands twice and researches sooner. Bots go after the nearest enemy and help defend allied bases.
+Bots play all three factions in all three modes. Easy builds slowly, attacks late and never upgrades. Normal expands, sends waves from about four minutes in and researches from around six minutes. Hard builds more production, attacks early, expands twice and researches sooner. Bots go after the nearest enemy and help defend allied bases.
 
 ## How to play
 
@@ -152,6 +177,7 @@ npm run build      # production build into dist/
 npm run preview    # serve the production build
 npx tsx scripts/balance.ts 8 25   # bot round-robin across faction pairings (8 seeds, 25 minute cap)
 npx tsx scripts/arena.ts 1600     # equal-cost army fights between factions
+MODE=naval npx tsx scripts/balance.ts 8 30   # the same for Naval War (or MODE=air)
 ```
 
 ### Project layout
@@ -176,7 +202,7 @@ tests/       Vitest suites, including full AI-vs-AI matches for every faction.
 - Positions are integers in sub-tile units (256 per tile). Simulation code uses only integer-safe arithmetic, a seeded RNG and no trigonometry, so the same seed and the same command stream always produce the same game on every machine.
 - All changes to the game go through `Command` objects. Online, every player runs the full simulation and only commands travel over the network (deterministic lockstep). Commands are scheduled four ticks ahead to hide latency, the host relays them, and state hashes are compared every five seconds to catch desyncs.
 - Damage is resolved simultaneously at the end of each tick, so update order never decides a fight.
-- Pathfinding is grid A* with an octile heuristic and line-of-sight path smoothing. Groups keep their formation and travel at the pace of their slowest member until they engage, and units push each other apart with soft collisions.
+- Pathfinding is grid A* with an octile heuristic and line-of-sight path smoothing. Ships use the same search on a water grid, and aircraft fly straight. Groups keep their formation and travel at the pace of their slowest member until they engage, and units push each other apart with soft collisions.
 
 ## Roadmap
 
@@ -184,7 +210,7 @@ tests/       Vitest suites, including full AI-vs-AI matches for every faction.
 - Replays (the deterministic sim already supports this)
 - Rejoin after a disconnect, and host migration
 - Map editor
-- Air units
+- Mobile version with touch controls
 
 ## License
 

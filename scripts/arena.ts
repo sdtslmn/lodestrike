@@ -3,17 +3,18 @@ import { SUB } from '../src/config';
 import { FACTION_IDS, UNITS } from '../src/sim/defs';
 import { FACTION_PLANS } from '../src/ai/ai';
 import { step } from '../src/sim/step';
-import type { FactionId, UnitType } from '../src/sim/types';
+import type { FactionId, GameMode, UnitType } from '../src/sim/types';
 import { addBuilding, addUnit, createGame } from '../src/sim/world';
 
 const budget = Number(process.argv[2] ?? 1500);
 const upg = Number(process.argv[3] ?? 0);
 const defend = process.env.DEFEND === '1';
+const mode = (process.env.MODE ?? 'classic') as GameMode;
 
 const pure = process.argv.slice(4) as UnitType[];
 function army(f: FactionId, cost: number): UnitType[] {
   const forced = pure.find((t) => UNITS[t].faction === f);
-  const mix = forced ? { [forced]: 1 } : FACTION_PLANS[f].mix;
+  const mix = forced ? { [forced]: 1 } : FACTION_PLANS[f].mix[mode];
   const out: UnitType[] = [];
   const count: Record<string, number> = {};
   let left = cost;
@@ -33,7 +34,7 @@ function army(f: FactionId, cost: number): UnitType[] {
 }
 
 function fight(a: FactionId, b: FactionId, seed: number): { win: number; leftA: number; leftB: number } {
-  const s = createGame({ seed, factions: [a, b], map: 'plains' });
+  const s = createGame({ seed, factions: [a, b], map: 'plains', mode });
   for (const e of [...s.entities.values()]) if (e.kind !== 'resource') { e.dead = true; }
   for (const id of [...s.entities.keys()]) { const e = s.entities.get(id)!; if (e.dead && e.kind !== 'resource') s.entities.delete(id); }
   for (const p of s.players) for (const k of Object.keys(p.upgrades) as (keyof typeof p.upgrades)[]) p.upgrades[k] = 0;
@@ -48,6 +49,7 @@ function fight(a: FactionId, b: FactionId, seed: number): { win: number; leftA: 
   }));
   // Keep the units from wandering onto rocks: flatten the field. A far-off building keeps each side in the game.
   s.map.walk.fill(1);
+  s.map.swim.fill(1);
   addBuilding(s, 'habitat', 0, 1, 1, true);
   addBuilding(s, 'habitat', 1, 1, s.map.h - 3, true);
   s.players.forEach((p) => { p.alive = true; });

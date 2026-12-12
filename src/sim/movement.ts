@@ -1,5 +1,5 @@
 import { PATH_BUDGET, SUB } from '../config';
-import { isWorker } from './defs';
+import { domainOf, isWorker } from './defs';
 import { dist, isqrt } from './math';
 import { smoothPath, tileCenter } from './pathfinding';
 import { unitSpeed } from './stats';
@@ -19,13 +19,23 @@ function arrive(e: Entity): void {
 
 function computePath(state: GameState, e: Entity): void {
   const { w } = state.map;
+  const domain = domainOf(e.type);
+  if (domain === 'air') {
+    // Aircraft fly straight to the goal.
+    e.needPath = false;
+    e.pathIdx = 0;
+    e.path = [];
+    e.pathExact = true;
+    return;
+  }
   const sx = tileAt(e.x);
   const sy = tileAt(e.y);
   let gx = Math.min(w - 1, Math.max(0, tileAt(e.goalX)));
   let gy = Math.min(state.map.h - 1, Math.max(0, tileAt(e.goalY)));
-  const goalOk = passableTile(state, gx, gy);
+  const goalOk = passableTile(state, gx, gy, domain);
   if (!goalOk) {
-    const n = nearestPassable(state, gx, gy, 8);
+    // Ships sent inland stop at the nearest water.
+    const n = nearestPassable(state, gx, gy, domain === 'water' ? 40 : 8, domain);
     if (!n) {
       arrive(e);
       return;
@@ -43,13 +53,14 @@ function computePath(state: GameState, e: Entity): void {
     }
     return;
   }
-  const raw = state.pf.find(state.map.walk, state.occ, sx, sy, gx, gy, w * state.map.h);
+  const grid = domain === 'water' ? state.map.swim : state.map.walk;
+  const raw = state.pf.find(grid, state.occ, sx, sy, gx, gy, w * state.map.h);
   if (!raw || raw.length === 0) {
     arrive(e);
     return;
   }
   e.pathExact = goalOk && raw[raw.length - 1] === gy * w + gx;
-  e.path = smoothPath(state.map.walk, state.occ, w, state.map.h, raw, e.x, e.y);
+  e.path = smoothPath(grid, state.occ, w, state.map.h, raw, e.x, e.y);
 }
 
 function currentTarget(e: Entity, w: number): [number, number] | null {
@@ -67,21 +78,22 @@ function tryMove(state: GameState, e: Entity, nx: number, ny: number): boolean {
   const maxY = state.map.h * SUB - 1;
   nx = Math.min(maxX, Math.max(0, nx));
   ny = Math.min(maxY, Math.max(0, ny));
-  if (!passableAt(state, e.x, e.y)) {
+  const domain = domainOf(e.type);
+  if (domain === 'air' || !passableAt(state, e.x, e.y, domain)) {
     e.x = nx;
     e.y = ny;
     return true;
   }
-  if (passableAt(state, nx, ny)) {
+  if (passableAt(state, nx, ny, domain)) {
     e.x = nx;
     e.y = ny;
     return true;
   }
-  if (nx !== e.x && passableAt(state, nx, e.y)) {
+  if (nx !== e.x && passableAt(state, nx, e.y, domain)) {
     e.x = nx;
     return true;
   }
-  if (ny !== e.y && passableAt(state, e.x, ny)) {
+  if (ny !== e.y && passableAt(state, e.x, ny, domain)) {
     e.y = ny;
     return true;
   }
@@ -143,8 +155,11 @@ function separation(state: GameState, units: Entity[]): void {
   for (const a of units) {
     if (a.dead || isGhost(a)) continue;
     grid.query(a.x, a.y, a.r + 160, near);
+    const da = domainOf(a.type);
     for (const b of near) {
       if (b.id <= a.id || b.dead || isGhost(b)) continue;
+      // Aircraft only make room for other aircraft; ships and land units never meet.
+      if (domainOf(b.type) !== da) continue;
       const min = a.r + b.r;
       let dx = b.x - a.x;
       let dy = b.y - a.y;

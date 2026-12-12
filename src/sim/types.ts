@@ -5,16 +5,30 @@ export type FactionId = 'directorate' | 'horde' | 'synod';
 export type UnitType =
   | 'rig' | 'trooper' | 'warden' | 'lancer'
   | 'crawler' | 'raider' | 'slinger' | 'torcher'
-  | 'lifter' | 'sentinel' | 'vindicator' | 'harbinger';
+  | 'lifter' | 'sentinel' | 'vindicator' | 'harbinger'
+  // Naval War
+  | 'cutter' | 'destroyer' | 'monitor'
+  | 'skiff' | 'junkboat' | 'mortar'
+  | 'skimmer' | 'tidewall' | 'leviathan'
+  // Air War
+  | 'interceptor' | 'gunship' | 'bomber'
+  | 'buzzer' | 'copter' | 'blimp'
+  | 'wisp' | 'seraph' | 'arbiter';
 export type BuildingType =
   | 'core' | 'habitat' | 'garrison' | 'turret' | 'forge'
   | 'warren' | 'den' | 'pit' | 'spiker' | 'scrapyard'
-  | 'sanctum' | 'conduit' | 'gate' | 'bastion' | 'archive';
+  | 'sanctum' | 'conduit' | 'gate' | 'bastion' | 'archive'
+  | 'shipyard' | 'wharf' | 'tidegate'
+  | 'airfield' | 'roost' | 'skygate';
+/** Classic is the land war; Naval War is fought with ships between islands; Air War with planes. */
+export type GameMode = 'classic' | 'naval' | 'air';
+/** Where a unit moves: on land, on water or in the air. */
+export type Domain = 'ground' | 'water' | 'air';
 export type UpgradeId =
   | 'weapons' | 'armor' | 'structures' | 'barrels' | 'servos' | 'cluster' | 'haul'
   | 'h_weapons' | 'h_armor' | 'overdrive' | 'slings' | 'napalm' | 'patchwork' | 'h_haul'
   | 's_weapons' | 's_armor' | 's_shields' | 'phase' | 'lens' | 'recharge' | 's_haul';
-export type MapType = 'frontier' | 'plains' | 'rivers' | 'canyons' | 'crater';
+export type MapType = 'frontier' | 'plains' | 'rivers' | 'canyons' | 'crater' | 'islands';
 /** A production queue item: a unit to train or an upgrade to research. */
 export type QueueItem = UnitType | UpgradeId;
 export type EntityType = UnitType | BuildingType | 'ore';
@@ -148,6 +162,8 @@ export interface MapData {
   tiles: Uint8Array;
   /** 1 where terrain is walkable. Buildings are tracked separately in GameState.occ. */
   walk: Uint8Array;
+  /** 1 where ships can sail (open water). */
+  swim: Uint8Array;
 }
 
 export interface FogLayer {
@@ -166,6 +182,7 @@ export type GameEvent =
 export interface GameState {
   tick: number;
   seed: number;
+  mode: GameMode;
   mapType: MapType;
   rng: number;
   map: MapData;

@@ -1,10 +1,10 @@
 import { SUB } from '../config';
-import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker } from './defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADES, domainOf, isWorker, modeBuilds, requirementFor, upgradeInMode } from './defs';
 import { itemCost, level, researching, unitSpeed } from './stats';
 import { isqrt } from './math';
-import { clearOrders, hasBuilt, issueOrder, stopMoving } from './orders';
+import { canHit, clearOrders, hasBuilt, issueOrder, stopMoving } from './orders';
 import type { Command, Entity, GameState, Order } from './types';
-import { canPlace, computeSupply, entityVisibleTo, isHostile, passableAt, pushMessage, removeEntity } from './world';
+import { canPlace, computeSupply, entityVisibleTo, isHostile, nearestPassable, passableAt, pushMessage, removeEntity, tileAt } from './world';
 
 function ownedUnits(state: GameState, player: number, ids: number[]): Entity[] {
   const out: Entity[] = [];
@@ -42,7 +42,14 @@ export function formationGoals(state: GameState, units: Entity[], x: number, y: 
     }
     const gx = Math.min(maxX, Math.max(0, x + ox));
     const gy = Math.min(maxY, Math.max(0, y + oy));
-    return passableAt(state, gx, gy) ? [gx, gy] : [x, y];
+    const dom = domainOf(u.type);
+    if (passableAt(state, gx, gy, dom)) return [gx, gy];
+    if (dom === 'water') {
+      // Ships sent toward land each take their own nearby stretch of water instead of all crowding one tile.
+      const n = nearestPassable(state, tileAt(gx), tileAt(gy), 14, 'water');
+      if (n) return [n.tx * SUB + SUB / 2, n.ty * SUB + SUB / 2];
+    }
+    return [x, y];
   });
 }
 
@@ -74,7 +81,11 @@ export function applyCommand(state: GameState, cmd: Command): void {
         if (t) applyCommand(state, { t: 'move', player: cmd.player, ids: cmd.ids, x: t.x, y: t.y, queue: cmd.queue });
         return;
       }
-      for (const u of units) issueOrder(state, u, { k: 'attack', target: t.id }, !!cmd.queue);
+      for (const u of units) {
+        // Units that cannot hit this target (a bomber against a plane, say) just go there.
+        if (canHit(u, t)) issueOrder(state, u, { k: 'attack', target: t.id }, !!cmd.queue);
+        else issueOrder(state, u, { k: 'move', x: t.x, y: t.y }, !!cmd.queue);
+      }
       return;
     }
     case 'gather': {
@@ -124,8 +135,11 @@ export function applyCommand(state: GameState, cmd: Command): void {
       if (!w || w.dead || w.owner !== cmd.player || !isWorker(w.type)) return;
       const def = BUILDINGS[cmd.b];
       if (!def || def.faction !== player.faction) return;
-      if (def.requires && !hasBuilt(state, cmd.player, def.requires)) {
-        pushMessage(state, cmd.player, `${def.name} requires a ${BUILDINGS[def.requires].name}`);
+      // Only this mode's structures: no Garrison in Naval War, no Shipyard in Classic.
+      if (!modeBuilds(FACTIONS[player.faction], state.mode).includes(cmd.b)) return;
+      const req = requirementFor(cmd.b, state.mode);
+      if (req && !hasBuilt(state, cmd.player, req)) {
+        pushMessage(state, cmd.player, `${def.name} requires a ${BUILDINGS[req].name}`);
         return;
       }
       if (player.ore < def.cost) {
@@ -172,7 +186,7 @@ export function applyCommand(state: GameState, cmd: Command): void {
       if (!b || b.dead || b.owner !== cmd.player || b.kind !== 'building' || !b.built) return;
       const def = BUILDINGS[b.type as keyof typeof BUILDINGS];
       const up = UPGRADES[cmd.up];
-      if (!def || !up || !def.researches.includes(cmd.up)) return;
+      if (!def || !up || !def.researches.includes(cmd.up) || !upgradeInMode(cmd.up, state.mode)) return;
       if (level(state, cmd.player, cmd.up) >= up.levels) {
         pushMessage(state, cmd.player, `${up.name} is fully researched`);
         return;

@@ -1,6 +1,6 @@
 {
   "name": "riftclash",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Riftclash: a browser real-time strategy game with three asymmetric factions, written in TypeScript",
   "license": "MIT",

@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // Relative base so the build works on GitHub Pages (/lodestrike/) and any static host.
+  // Relative base so the build works on GitHub Pages (/riftclash/) and any static host.
   base: './',
   build: {
     target: 'es2022',

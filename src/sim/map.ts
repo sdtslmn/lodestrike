@@ -41,9 +41,11 @@ export const MAP_TYPES: Record<MapType, MapStyle> = {
   rivers: { name: 'Twin Rivers', desc: 'Two rivers split the map. Cross at the fords or the middle.' },
   canyons: { name: 'Canyons', desc: 'Rock walls and narrow passes. Easy to defend.' },
   crater: { name: 'Crater Lake', desc: 'A great lake fills the middle. Fight around the rim.' },
+  islands: { name: 'Archipelago', desc: 'Every player starts on an island in open sea. Naval War only.' },
 };
 
-export const MAP_IDS = Object.keys(MAP_TYPES) as MapType[];
+/** Land maps, for Classic and Air War. */
+export const MAP_IDS: MapType[] = ['frontier', 'plains', 'rivers', 'canyons', 'crater'];
 
 interface Thresholds {
   water: number;
@@ -57,6 +59,7 @@ const THRESHOLDS: Record<MapType, Thresholds> = {
   rivers: { water: 0.12, sand: 0.17, rock: 0.77 },
   canyons: { water: 0.13, sand: 0.19, rock: 0.53 },
   crater: { water: 0.16, sand: 0.21, rock: 0.75 },
+  islands: { water: 0, sand: 0, rock: 0.8 },
 };
 
 /** Map edge length for a player count. Two players get a smaller map. */
@@ -200,7 +203,121 @@ function flood(tiles: Uint8Array, w: number, h: number, sx: number, sy: number):
  * Generate a four-way mirrored map with a main base in every corner and two
  * expansions per quadrant. Corners nobody starts in become extra expansions.
  */
+function swimGrid(tiles: Uint8Array): Uint8Array {
+  const swim = new Uint8Array(tiles.length);
+  for (let i = 0; i < tiles.length; i++) swim[i] = tiles[i] === T_WATER ? 1 : 0;
+  return swim;
+}
+
+/** Flood fill over water tiles (4-way). */
+function floodWater(tiles: Uint8Array, w: number, h: number, sx: number, sy: number): Uint8Array {
+  const seen = new Uint8Array(w * h);
+  const stack: number[] = [sy * w + sx];
+  seen[sy * w + sx] = 1;
+  while (stack.length) {
+    const i = stack.pop()!;
+    const x = i % w;
+    const y = (i / w) | 0;
+    const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
+    for (const j of nb) {
+      if (j < 0 || seen[j] || tiles[j] !== T_WATER) continue;
+      seen[j] = 1;
+      stack.push(j);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Archipelago for Naval War: one island per corner in open sea, a few rocky
+ * islets for cover, and all ore on the home island (there are no expansions,
+ * since workers cannot cross water).
+ */
+function generateIslands(seed: number, players: number): GeneratedMap {
+  const w = mapSizeFor(players);
+  const h = w;
+  const q = w / 2;
+  const rng = new Rng((seed ^ 0x2c1b3c6d) | 0);
+  const n1 = valueNoise(rng, w, h, 6);
+  const n2 = valueNoise(rng, w, h, 4);
+  const tiles = new Uint8Array(w * h).fill(T_WATER);
+  // Small enough that long-range ships can reach every structure from the water,
+  // and set in from the map edge so there is sea all the way round.
+  const R = 11.5;
+  // Far enough from the edge that fleets never get wedged in a narrow strait behind an island.
+  const cx = R + 6.5;
+  const cy = R + 6.5;
+  const main: Site = { tx: Math.round(cx) - 2, ty: Math.round(cy) - 3, side: 'left', amount: ORE_MAIN, patches: 8, main: true };
+  const second: Site = { tx: main.tx + 5, ty: main.ty, side: 'up', amount: ORE_EXPANSION, patches: 6, main: false };
+  // Home island in the top-left quadrant, with a wobbly coast and a sand beach.
+  for (let y = 0; y < q; y++) {
+    for (let x = 0; x < q; x++) {
+      const i = y * w + x;
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      const coast = R + (n1[i]! - 0.5) * 2;
+      if (d < coast - 1.6) tiles[i] = n2[i]! > 0.82 ? T_ROCK : n2[i]! > 0.62 ? T_GROUND2 : T_GROUND;
+      else if (d < coast) tiles[i] = T_SAND;
+    }
+  }
+  // Small islets in the open sea for cover and variety.
+  const islets: [number, number, number][] = [[q * 0.78, q * 0.3, 2.2], [q * 0.3, q * 0.8, 2.2], [q * 0.74, q * 0.74, 2.8]];
+  for (const [ix, iy, ir] of islets) {
+    for (let y = Math.floor(iy - ir - 2); y <= Math.ceil(iy + ir + 2); y++) {
+      for (let x = Math.floor(ix - ir - 2); x <= Math.ceil(ix + ir + 2); x++) {
+        if (x < 0 || y < 0 || x >= q || y >= q) continue;
+        const i = y * w + x;
+        const d = Math.hypot(x + 0.5 - ix, y + 0.5 - iy) + (n1[i]! - 0.5) * 1.6;
+        if (d < ir * 0.6) tiles[i] = T_ROCK;
+        else if (d < ir) tiles[i] = T_SAND;
+      }
+    }
+  }
+  // Room for the base and the ore lines.
+  clearCircle(tiles, w, h, cx, cy - 1, 5);
+  for (const s of [main, second]) for (const p of orePatches(s)) clearCircle(tiles, w, h, p.tx + 0.5, p.ty + 0.5, 1.5);
+  mirrorQuadrants(tiles, w, h);
+
+  // Inland ponds would trap any ship built there: fill water that is cut off from the open sea.
+  const sea = floodWater(tiles, w, h, q, q);
+  for (let i = 0; i < tiles.length; i++) if (tiles[i] === T_WATER && !sea[i]) tiles[i] = T_SAND;
+  // Rock pockets on the islands that land units could get stuck behind.
+  const reach = new Uint8Array(w * h);
+  for (const st of mirrorRect(main.tx, main.ty, CORE_W, CORE_H, w, h)) {
+    const f = flood(tiles, w, h, st.tx + 1, st.ty + 1);
+    for (let i = 0; i < reach.length; i++) if (f[i]) reach[i] = 1;
+  }
+  for (let i = 0; i < tiles.length; i++) {
+    if (isWalkTile(tiles[i]!) && !reach[i]) {
+      // Islets stay as scenery; only unreachable pockets on the home islands become rock.
+      const x = i % w;
+      const y = (i / w) | 0;
+      const ix = x < q ? x : w - 1 - x;
+      const iy = y < q ? y : h - 1 - y;
+      if (Math.hypot(ix + 0.5 - cx, iy + 0.5 - cy) < R + 3) tiles[i] = T_ROCK;
+    }
+  }
+
+  const ore: GeneratedMap['ore'] = [];
+  for (const s of [main, second]) {
+    for (const p of orePatches(s)) {
+      for (const m of mirrorRect(p.tx, p.ty, 1, 1, w, h)) {
+        tiles[m.ty * w + m.tx] = T_GROUND;
+        ore.push({ tx: m.tx, ty: m.ty, amount: s.amount });
+      }
+    }
+  }
+  const walk = new Uint8Array(w * h);
+  for (let i = 0; i < tiles.length; i++) walk[i] = isWalkTile(tiles[i]!) ? 1 : 0;
+  return {
+    map: { w, h, tiles, walk, swim: swimGrid(tiles) },
+    starts: mirrorRect(main.tx, main.ty, CORE_W, CORE_H, w, h),
+    expansions: [],
+    ore,
+  };
+}
+
 export function generateMap(seed: number, players = 2, type: MapType = 'frontier'): GeneratedMap {
+  if (type === 'islands') return generateIslands(seed, players);
   const w = mapSizeFor(players);
   const h = w;
   const q = w / 2;
@@ -318,7 +435,7 @@ export function generateMap(seed: number, players = 2, type: MapType = 'frontier
   const expansions: Spot[] = [];
   for (const s of sites) if (!s.main) expansions.push(...mirrorRect(s.tx, s.ty, CORE_W, CORE_H, w, h));
   return {
-    map: { w, h, tiles, walk },
+    map: { w, h, tiles, walk, swim: swimGrid(tiles) },
     starts: mirrorRect(main.tx, main.ty, CORE_W, CORE_H, w, h),
     expansions,
     ore,

@@ -1,6 +1,6 @@
 import { AIController, type Difficulty } from '../src/ai/ai';
 import { step } from '../src/sim/step';
-import type { Command, FactionId, GameState, MapType } from '../src/sim/types';
+import type { Command, FactionId, GameMode, GameState, MapType } from '../src/sim/types';
 import { createGame } from '../src/sim/world';
 
 export function units(state: GameState, owner: number, type?: string) {
@@ -21,8 +21,8 @@ export function aiMatch(seed: number, d0: Difficulty, d1: Difficulty, factions?:
 }
 
 /** Any number of AIs (2 to 4) on the given teams. */
-export function botMatch(seed: number, diffs: Difficulty[], teams: number[], factions?: FactionId[], map?: MapType) {
-  const state = createGame({ seed, teams, factions, map });
+export function botMatch(seed: number, diffs: Difficulty[], teams: number[], factions?: FactionId[], map?: MapType, mode?: GameMode) {
+  const state = createGame({ seed, teams, factions, map, mode });
   const bots = diffs.map((d, p) => new AIController(p, d, seed));
   return {
     state,

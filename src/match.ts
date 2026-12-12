@@ -1,7 +1,7 @@
 import { AIController, type Difficulty } from './ai/ai';
 import { hashState } from './sim/hash';
 import { step } from './sim/step';
-import type { Command, FactionId, GameState, MapType } from './sim/types';
+import type { Command, FactionId, GameMode, GameState, MapType } from './sim/types';
 import { createGame } from './sim/world';
 
 export interface PlayerSlot {
@@ -19,6 +19,7 @@ export interface PlayerSlot {
 export interface MatchConfig {
   seed: number;
   speed: number;
+  mode: GameMode;
   map: MapType;
   players: PlayerSlot[];
   online: boolean;
@@ -114,7 +115,7 @@ export class Match {
 
   constructor(readonly config: MatchConfig, readonly local: number) {
     this.state = createGame({
-      seed: config.seed, map: config.map,
+      seed: config.seed, map: config.map, mode: config.mode,
       teams: config.players.map((p) => p.team), factions: config.players.map((p) => p.faction),
     });
     const humans: number[] = [];

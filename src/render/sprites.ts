@@ -1,4 +1,5 @@
 import { Container, Graphics } from 'pixi.js';
+import { domainOf } from '../sim/defs';
 import type { EntityType } from '../sim/types';
 import { shade } from './shapes';
 
@@ -22,6 +23,12 @@ export interface UnitSprite {
   recoil: number;
   /** Melee units swing their weapon instead of recoiling. */
   swing: boolean;
+  /** Ships: bow wave and wake, shown while moving. */
+  wake: Graphics | null;
+  /** Helicopters and autogyros: spinning blades. */
+  rotor: Graphics | null;
+  /** Aircraft fly above everything else. */
+  air: boolean;
 }
 
 const INK = 0x0b0e12;
@@ -121,17 +128,66 @@ function hover(body: Container, r: number, rx: number, ry: number): [Graphics, G
   return [out[0]!, out[1]!];
 }
 
+/** A pointed ship hull facing +x: len and beam are multiples of r. */
+function hullShape(g: Graphics, r: number, len: number, beam: number, fill: number, bow = 0.32): void {
+  const L = (r * len) / 2;
+  const B = (r * beam) / 2;
+  g.poly([-L, -B * 0.85, L * (1 - bow), -B, L, 0, L * (1 - bow), B, -L, B * 0.85, -L * 1.04, 0], true).fill(fill).stroke({ width: 1.4, color: INK });
+}
+
+function turret(g: Graphics, x: number, y: number, rad: number, barrel: number, fill: number, barrels = 1): void {
+  for (let i = 0; i < barrels; i++) {
+    const oy = barrels === 1 ? 0 : (i - (barrels - 1) / 2) * rad * 0.7;
+    g.roundRect(x, y + oy - rad * 0.16, barrel, rad * 0.32, rad * 0.1).fill(GUN).stroke({ width: 1, color: INK });
+  }
+  g.circle(x, y, rad).fill(fill).stroke({ width: 1.2, color: INK });
+  g.circle(x - rad * 0.25, y - rad * 0.25, rad * 0.35).fill({ color: 0xffffff, alpha: 0.18 });
+}
+
+/** Rotor blades (drawn once, spun by the renderer). */
+function blades(n: number, len: number, wid: number, col = 0x1a1d22): Graphics {
+  const g = new Graphics();
+  g.circle(0, 0, len).fill({ color: 0xffffff, alpha: 0.06 });
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    g.poly([c * len - sn * wid, sn * len + c * wid, c * len + sn * wid, sn * len - c * wid, sn * wid, -c * wid, -sn * wid, c * wid], true).fill({ color: col, alpha: 0.75 });
+  }
+  g.circle(0, 0, wid * 1.4).fill(0x3a3f47).stroke({ width: 1, color: INK });
+  return g;
+}
+
 export function buildUnitSprite(type: EntityType, color: number, r: number): UnitSprite {
   const root = new Container();
+  const domain = domainOf(type);
   const shadow = new Graphics();
-  shadow.ellipse(2.5, 3.5, r * 1.05, r * 0.85).fill({ color: 0x000000, alpha: 0.28 });
+  // Aircraft cast a softer shadow further away; ships sit in the water.
+  if (domain === 'air') shadow.ellipse(r * 0.9, r * 1.5, r * 0.95, r * 0.7).fill({ color: 0x000000, alpha: 0.2 });
+  else if (domain === 'water') shadow.ellipse(1.5, 2.5, r * 1.15, r * 0.7).fill({ color: 0x08202e, alpha: 0.35 });
+  else shadow.ellipse(2.5, 3.5, r * 1.05, r * 0.85).fill({ color: 0x000000, alpha: 0.28 });
   root.addChild(shadow);
   const body = new Container();
   root.addChild(body);
   const dark = shade(color, 0.6);
   const mid = shade(color, 0.85);
   const light = shade(color, 1.3);
-  const s: UnitSprite = { root, body, legs: null, treads: null, weapon: null, flash: null, cargo: null, stride: 0, recoil: 0, swing: false };
+  const s: UnitSprite = {
+    root, body, legs: null, treads: null, weapon: null, flash: null, cargo: null, stride: 0, recoil: 0, swing: false,
+    wake: null, rotor: null, air: domain === 'air',
+  };
+  if (domain === 'water') {
+    // Bow wave and a V-shaped wake behind the stern.
+    const wk = new Graphics();
+    wk.moveTo(r * 1.15, -r * 0.2).quadraticCurveTo(r * 1.3, 0, r * 1.15, r * 0.2).stroke({ width: 2, color: 0xffffff, alpha: 0.7 });
+    for (const sd of [-1, 1]) {
+      wk.moveTo(-r * 0.9, sd * r * 0.3).lineTo(-r * 2.4, sd * r * 1.0).stroke({ width: 2, color: 0xffffff, alpha: 0.45 });
+      wk.moveTo(-r * 1.0, sd * r * 0.15).lineTo(-r * 1.9, sd * r * 0.45).stroke({ width: 1.5, color: 0xffffff, alpha: 0.3 });
+    }
+    wk.alpha = 0;
+    body.addChild(wk);
+    s.wake = wk;
+  }
 
   const addLegs = (len: number, wid: number, sep: number, stride: number, col = BOOT): void => {
     const l = new Graphics();
@@ -512,6 +568,336 @@ export function buildUnitSprite(type: EntityType, color: number, r: number): Uni
       weapon(w);
       s.recoil = r * 0.3;
       addFlash(r * 1.7, 0, r * 0.4, GLOW);
+      break;
+    }
+
+    // ================================================================ Naval War
+    case 'cutter': {
+      const h = new Graphics();
+      hullShape(h, r, 2.3, 0.95, 0x8d98a5);
+      h.rect(-r * 1.05, -r * 0.08, r * 1.9, r * 0.16).fill(color);
+      h.roundRect(-r * 0.45, -r * 0.28, r * 0.55, r * 0.56, r * 0.1).fill(0xdfe6ee).stroke({ width: 1, color: INK });
+      h.rect(-r * 0.05, -r * 0.22, r * 0.1, r * 0.44).fill({ color: VISOR, alpha: 0.9 });
+      h.circle(-r * 0.75, 0, r * 0.12).fill(0x30343a);
+      body.addChild(h);
+      const w = new Graphics();
+      turret(w, r * 0.45, 0, r * 0.2, r * 0.6, shade(color, 0.8));
+      weapon(w);
+      s.recoil = r * 0.12;
+      addFlash(r * 1.1, 0, r * 0.26, 0xffe28a);
+      break;
+    }
+    case 'destroyer': {
+      const h = new Graphics();
+      hullShape(h, r, 2.4, 0.9, 0x7c8794);
+      h.rect(-r * 1.1, -r * 0.42, r * 2.1, r * 0.08).fill(0x5d6670);
+      h.rect(-r * 1.1, r * 0.34, r * 2.1, r * 0.08).fill(0x5d6670);
+      h.roundRect(-r * 0.35, -r * 0.3, r * 0.6, r * 0.6, r * 0.08).fill(0xc9d2de).stroke({ width: 1, color: INK });
+      h.rect(r * 0.18, -r * 0.24, r * 0.06, r * 0.48).fill({ color: VISOR, alpha: 0.9 });
+      h.roundRect(-r * 0.62, -r * 0.16, r * 0.24, r * 0.32, r * 0.1).fill(0x2b2f35);
+      h.rect(-r * 0.62, -r * 0.16, r * 0.24, r * 0.08).fill(color);
+      h.moveTo(-r * 0.1, -r * 0.42).lineTo(-r * 0.1, r * 0.42).stroke({ width: 1, color: 0x2b2f35 });
+      turret(h, -r * 0.88, 0, r * 0.17, -r * 0.45, shade(color, 0.7));
+      body.addChild(h);
+      const w = new Graphics();
+      turret(w, r * 0.55, 0, r * 0.22, r * 0.55, shade(color, 0.9), 2);
+      weapon(w);
+      s.recoil = r * 0.12;
+      addFlash(r * 1.15, 0, r * 0.3, 0xffe28a);
+      break;
+    }
+    case 'monitor': {
+      const h = new Graphics();
+      hullShape(h, r, 2.1, 1.25, 0x6f7a87, 0.22);
+      h.roundRect(-r * 0.9, -r * 0.45, r * 1.5, r * 0.9, r * 0.12).fill(shade(color, 0.55));
+      h.roundRect(-r * 0.95, -r * 0.2, r * 0.35, r * 0.4, r * 0.06).fill(0xc9d2de).stroke({ width: 1, color: INK });
+      body.addChild(h);
+      const w = new Graphics();
+      turret(w, r * 0.1, 0, r * 0.4, r * 1.05, shade(color, 0.95), 2);
+      w.rect(r * 0.05, -r * 0.42, r * 0.1, r * 0.84).fill(light);
+      weapon(w);
+      s.recoil = r * 0.3;
+      addFlash(r * 1.25, 0, r * 0.38, 0xffa040);
+      break;
+    }
+    case 'skiff': {
+      const h = new Graphics();
+      hullShape(h, r, 2.0, 1.0, 0x7a5232, 0.25);
+      for (let i = 0; i < 5; i++) h.moveTo(-r * 0.95 + i * r * 0.36, -r * 0.4).lineTo(-r * 0.95 + i * r * 0.36, r * 0.4).stroke({ width: 1, color: 0x4a3220 });
+      h.roundRect(-r * 1.2, -r * 0.16, r * 0.26, r * 0.32, r * 0.06).fill(0x3a3d42).stroke({ width: 1, color: INK });
+      h.poly([-r * 0.2, 0, r * 0.25, -r * 0.55, r * 0.35, 0], true).fill(color).stroke({ width: 1, color: INK });
+      h.circle(-r * 0.3, r * 0.2, r * 0.14).fill(0x2d2b29);
+      body.addChild(h);
+      const w = new Graphics();
+      w.poly([r * 0.75, -r * 0.18, r * 1.45, 0, r * 0.75, r * 0.18], true).fill(0xaeb6bf).stroke({ width: 1, color: INK });
+      w.rect(r * 0.6, -r * 0.08, r * 0.2, r * 0.16).fill(0x5d5850);
+      weapon(w);
+      s.recoil = -r * 0.25;
+      break;
+    }
+    case 'junkboat': {
+      const h = new Graphics();
+      hullShape(h, r, 2.2, 1.0, RUST, 0.28);
+      h.rect(-r * 0.7, -r * 0.4, r * 0.4, r * 0.3).fill(SCRAP).stroke({ width: 0.8, color: INK });
+      h.rect(r * 0.05, r * 0.12, r * 0.32, r * 0.26).fill(0x857e72).stroke({ width: 0.8, color: INK });
+      h.poly([-r * 0.55, -r * 0.05, -r * 0.05, -r * 0.3, 0, r * 0.3, -r * 0.5, r * 0.32], true).fill(color).stroke({ width: 1, color: INK });
+      h.circle(-r * 0.9, r * 0.25, r * 0.1).fill(0x1a1a1a);
+      body.addChild(h);
+      const w = new Graphics();
+      w.roundRect(r * 0.2, -r * 0.14, r * 0.95, r * 0.28, r * 0.08).fill(0x55514b).stroke({ width: 1, color: INK });
+      w.rect(r * 0.55, -r * 0.16, r * 0.1, r * 0.32).fill(color);
+      w.circle(r * 0.25, 0, r * 0.2).fill(0x3a3632).stroke({ width: 1, color: INK });
+      weapon(w);
+      s.recoil = r * 0.2;
+      addFlash(r * 1.2, 0, r * 0.26, 0xffc070);
+      break;
+    }
+    case 'mortar': {
+      const h = new Graphics();
+      h.roundRect(-r * 1.05, -r * 0.7, r * 2.0, r * 1.4, r * 0.25).fill(0x5a4632).stroke({ width: 1.4, color: INK });
+      for (let i = 0; i < 6; i++) h.moveTo(-r * 0.95 + i * r * 0.36, -r * 0.66).lineTo(-r * 0.95 + i * r * 0.36, r * 0.66).stroke({ width: 1, color: 0x3d2a1b });
+      for (const [x, y] of [[-0.8, -0.45], [-0.8, 0.2], [0.55, 0.3]]) h.rect(r * x!, r * y!, r * 0.3, r * 0.26).fill(0x7c4a26).stroke({ width: 0.8, color: INK });
+      h.poly([-r * 0.5, -r * 0.7, -r * 0.1, -r * 0.95, 0.1 * r, -r * 0.7], true).fill(color);
+      body.addChild(h);
+      const w = new Graphics();
+      w.circle(0, 0, r * 0.42).fill(0x3a3d42).stroke({ width: 1.4, color: INK });
+      w.circle(0, 0, r * 0.28).fill(0x111316);
+      w.circle(0, 0, r * 0.42).stroke({ width: 2, color: color });
+      weapon(w);
+      s.recoil = r * 0.15;
+      addFlash(0, 0, r * 0.4, 0xffa040);
+      break;
+    }
+    case 'skimmer': {
+      const h = new Graphics();
+      for (const sd of [-1, 1]) h.roundRect(-r * 0.2, sd * r * 0.62 - r * 0.08, r * 0.7, r * 0.16, r * 0.08).fill({ color: GLOW, alpha: 0.85 });
+      hullShape(h, r, 2.2, 0.85, PALE, 0.4);
+      h.poly([-r * 0.9, -r * 0.12, r * 0.6, -r * 0.06, r * 0.6, r * 0.06, -r * 0.9, r * 0.12], true).fill(color);
+      h.ellipse(-r * 0.25, 0, r * 0.28, r * 0.22).fill(0x2a3442).stroke({ width: 1, color: INK });
+      h.ellipse(-r * 0.2, -r * 0.05, r * 0.15, r * 0.1).fill({ color: GLOW, alpha: 0.9 });
+      body.addChild(h);
+      const w = new Graphics();
+      w.roundRect(r * 0.2, -r * 0.1, r * 0.8, r * 0.2, r * 0.08).fill(0xdfe6ee).stroke({ width: 1, color: INK });
+      w.circle(r * 1.0, 0, r * 0.08).fill(GLOW);
+      weapon(w);
+      s.recoil = r * 0.15;
+      addFlash(r * 1.15, 0, r * 0.25, GLOW);
+      break;
+    }
+    case 'tidewall': {
+      const h = new Graphics();
+      hullShape(h, r, 2.1, 1.2, PALE, 0.3);
+      h.roundRect(-r * 0.75, -r * 0.35, r * 1.1, r * 0.7, r * 0.2).fill(0xc9d2de).stroke({ width: 1, color: INK });
+      h.rect(-r * 0.75, -r * 0.08, r * 1.1, r * 0.16).fill(color);
+      for (const sd of [-1, 1]) {
+        h.circle(-r * 0.1, sd * r * 0.5, r * 0.13).fill(GLOW).stroke({ width: 1, color: 0x2a8fb0 });
+        h.circle(-r * 0.1, sd * r * 0.5, r * 0.24).stroke({ width: 1.2, color: GLOW, alpha: 0.6 });
+      }
+      body.addChild(h);
+      const w = new Graphics();
+      for (const sd of [-1, 1]) w.roundRect(r * 0.3, sd * r * 0.22 - r * 0.07, r * 0.65, r * 0.14, r * 0.05).fill(0xdfe6ee).stroke({ width: 1, color: INK });
+      w.circle(r * 0.95, -r * 0.22, r * 0.07).fill(GLOW);
+      w.circle(r * 0.95, r * 0.22, r * 0.07).fill(GLOW);
+      weapon(w);
+      s.recoil = r * 0.12;
+      addFlash(r * 1.05, 0, r * 0.28, GLOW);
+      break;
+    }
+    case 'leviathan': {
+      const h = new Graphics();
+      hullShape(h, r, 2.4, 1.15, PALE, 0.3);
+      h.poly([-r * 1.0, -r * 0.38, r * 0.45, -r * 0.18, r * 0.45, r * 0.18, -r * 1.0, r * 0.38], true).fill(color);
+      for (const sd of [-1, 1]) {
+        h.roundRect(-r * 0.95, sd * r * 0.48 - r * 0.1, r * 0.6, r * 0.2, r * 0.08).fill(0xb7c2d0).stroke({ width: 1, color: INK });
+        h.circle(-r * 0.4, sd * r * 0.48, r * 0.06).fill(GLOW);
+      }
+      h.circle(-r * 0.3, 0, r * 0.24).fill(0x2a3442).stroke({ width: 1, color: INK });
+      h.circle(-r * 0.3, 0, r * 0.13).fill(GLOW);
+      body.addChild(h);
+      const w = new Graphics();
+      w.roundRect(-r * 0.05, -r * 0.13, r * 1.25, r * 0.26, r * 0.08).fill(0xdfe6ee).stroke({ width: 1.2, color: INK });
+      for (const x of [0.3, 0.6, 0.9]) w.rect(r * x, -r * 0.16, r * 0.07, r * 0.32).fill(0x9aa6b5);
+      w.poly([r * 1.15, -r * 0.18, r * 1.4, 0, r * 1.15, r * 0.18], true).fill(GLOW).stroke({ width: 1, color: 0x2a8fb0 });
+      weapon(w);
+      s.recoil = r * 0.25;
+      addFlash(r * 1.48, 0, r * 0.36, GLOW);
+      break;
+    }
+
+    // ================================================================ Air War
+    case 'interceptor': {
+      const h = new Graphics();
+      // Swept delta wings, a slim fuselage and a team-colour tail.
+      h.poly([r * 0.2, 0, -r * 0.65, -r * 1.05, -r * 0.85, -r * 1.0, -r * 0.55, 0, -r * 0.85, r * 1.0, -r * 0.65, r * 1.05], true).fill(0x8d98a5).stroke({ width: 1.2, color: INK });
+      h.poly([-r * 0.55, -r * 1.0, -r * 0.75, -r * 1.02, -r * 0.6, -r * 0.6], true).fill(color);
+      h.poly([-r * 0.55, r * 1.0, -r * 0.75, r * 1.02, -r * 0.6, r * 0.6], true).fill(color);
+      h.poly([r * 1.15, 0, r * 0.5, -r * 0.18, -r * 1.05, -r * 0.16, -r * 1.05, r * 0.16, r * 0.5, r * 0.18], true).fill(0xb3bdc8).stroke({ width: 1.2, color: INK });
+      h.poly([-r * 0.7, 0, -r * 1.15, -r * 0.45, -r * 1.2, -r * 0.42, -r * 0.95, 0, -r * 1.2, r * 0.42, -r * 1.15, r * 0.45], true).fill(color).stroke({ width: 1, color: INK });
+      h.ellipse(r * 0.45, 0, r * 0.28, r * 0.11).fill({ color: VISOR, alpha: 0.95 });
+      h.circle(-r * 1.08, 0, r * 0.1).fill(0xffa040);
+      body.addChild(h);
+      const w = new Graphics();
+      w.rect(r * 0.1, -r * 0.42, r * 0.5, r * 0.06).fill(GUN);
+      w.rect(r * 0.1, r * 0.36, r * 0.5, r * 0.06).fill(GUN);
+      weapon(w);
+      s.recoil = r * 0.06;
+      addFlash(r * 0.7, -r * 0.39, r * 0.18, 0xffe28a);
+      break;
+    }
+    case 'gunship': {
+      const h = new Graphics();
+      // Tail boom, stub wings with rocket pods, fuselage and canopy.
+      h.rect(-r * 1.5, -r * 0.08, r * 1.1, r * 0.16).fill(0x5d6670).stroke({ width: 1, color: INK });
+      h.roundRect(-r * 1.6, -r * 0.3, r * 0.14, r * 0.6, r * 0.05).fill(color);
+      for (const sd of [-1, 1]) {
+        h.rect(-r * 0.15, sd > 0 ? r * 0.3 : -r * 0.62, r * 0.2, r * 0.32).fill(0x5d6670);
+        h.roundRect(-r * 0.25, sd * r * 0.62 - r * 0.1, r * 0.45, r * 0.2, r * 0.08).fill(0x3a4048).stroke({ width: 1, color: INK });
+      }
+      h.roundRect(-r * 0.55, -r * 0.35, r * 1.3, r * 0.7, r * 0.3).fill(shade(color, 0.6)).stroke({ width: 1.4, color: INK });
+      h.roundRect(-r * 0.3, -r * 0.22, r * 0.6, r * 0.44, r * 0.18).fill(color);
+      h.ellipse(r * 0.55, 0, r * 0.2, r * 0.22).fill({ color: VISOR, alpha: 0.9 });
+      body.addChild(h);
+      const w = new Graphics();
+      w.circle(r * 0.8, 0, r * 0.12).fill(GUN);
+      w.rect(r * 0.8, -r * 0.05, r * 0.45, r * 0.1).fill(GUN);
+      weapon(w);
+      s.recoil = r * 0.08;
+      addFlash(r * 1.3, 0, r * 0.2, 0xffe28a);
+      const rt = blades(4, r * 1.15, r * 0.07);
+      rt.position.set(-r * 0.05, 0);
+      body.addChild(rt);
+      s.rotor = rt;
+      break;
+    }
+    case 'bomber': {
+      const h = new Graphics();
+      // Straight long wings with four engines.
+      h.roundRect(-r * 0.35, -r * 1.35, r * 0.55, r * 2.7, r * 0.18).fill(0x7c8794).stroke({ width: 1.2, color: INK });
+      for (const y of [-1.0, -0.55, 0.55, 1.0]) {
+        h.roundRect(r * 0.0, r * y - r * 0.1, r * 0.35, r * 0.2, r * 0.08).fill(0x3a4048).stroke({ width: 1, color: INK });
+        h.circle(r * 0.38, r * y, r * 0.06).fill(0x1d2228);
+      }
+      h.rect(-r * 0.3, -r * 1.2, r * 0.45, r * 0.12).fill(color);
+      h.rect(-r * 0.3, r * 1.08, r * 0.45, r * 0.12).fill(color);
+      h.roundRect(-r * 1.25, -r * 0.2, r * 2.15, r * 0.4, r * 0.18).fill(0x9aa6b5).stroke({ width: 1.2, color: INK });
+      h.roundRect(-r * 1.3, -r * 0.55, r * 0.3, r * 1.1, r * 0.08).fill(shade(color, 0.8)).stroke({ width: 1, color: INK });
+      h.ellipse(r * 0.75, 0, r * 0.14, r * 0.12).fill({ color: VISOR, alpha: 0.9 });
+      body.addChild(h);
+      const w = new Graphics();
+      w.rect(-r * 0.6, -r * 0.1, r * 0.5, r * 0.2).fill(0x2b2f35);
+      weapon(w);
+      s.recoil = r * 0.05;
+      break;
+    }
+    case 'buzzer': {
+      const h = new Graphics();
+      // Open-frame autogyro with a pusher prop.
+      h.moveTo(-r * 0.9, 0).lineTo(r * 0.7, 0).stroke({ width: r * 0.12, color: 0x55514b });
+      h.roundRect(-r * 0.3, -r * 0.25, r * 0.75, r * 0.5, r * 0.18).fill(RUST).stroke({ width: 1.2, color: INK });
+      h.rect(-r * 0.05, -r * 0.24, r * 0.2, r * 0.48).fill(color);
+      h.circle(r * 0.05, 0, r * 0.16).fill(0x3b3632).stroke({ width: 1, color: INK });
+      h.roundRect(-r * 1.05, -r * 0.45, r * 0.12, r * 0.9, r * 0.04).fill(0x2a2a2a);
+      body.addChild(h);
+      const w = new Graphics();
+      w.rect(r * 0.4, -r * 0.05, r * 0.5, r * 0.1).fill(GUN);
+      weapon(w);
+      s.recoil = r * 0.08;
+      addFlash(r * 0.95, 0, r * 0.18, 0xffc070);
+      const rt = blades(2, r * 1.05, r * 0.08, 0x2d2b29);
+      body.addChild(rt);
+      s.rotor = rt;
+      break;
+    }
+    case 'copter': {
+      const h = new Graphics();
+      h.rect(-r * 1.4, -r * 0.07, r * 1.0, r * 0.14).fill(SCRAP).stroke({ width: 1, color: INK });
+      h.poly([-r * 1.45, -r * 0.3, -r * 1.25, 0, -r * 1.45, r * 0.3], true).fill(color);
+      h.roundRect(-r * 0.5, -r * 0.42, r * 1.15, r * 0.84, r * 0.12).fill(0x857e72).stroke({ width: 1.4, color: INK });
+      h.rect(-r * 0.4, -r * 0.42, r * 0.4, r * 0.3).fill(RUST);
+      h.rect(-r * 0.1, r * 0.12, r * 0.35, r * 0.28).fill(color);
+      h.roundRect(r * 0.45, -r * 0.25, r * 0.18, r * 0.5, r * 0.06).fill({ color: 0xc9e7d9, alpha: 0.8 });
+      for (const sd of [-1, 1]) h.roundRect(-r * 0.1, sd * r * 0.55 - r * 0.1, r * 0.5, r * 0.2, r * 0.06).fill(0x3a3d42).stroke({ width: 1, color: INK });
+      body.addChild(h);
+      const w = new Graphics();
+      for (const sd of [-1, 1]) w.rect(r * 0.4, sd * r * 0.55 - r * 0.04, r * 0.25, r * 0.08).fill(0xff8a3d);
+      weapon(w);
+      s.recoil = r * 0.08;
+      addFlash(r * 0.75, r * 0.55, r * 0.2, 0xffc070);
+      const rt = blades(2, r * 1.15, r * 0.08, 0x2d2b29);
+      body.addChild(rt);
+      s.rotor = rt;
+      break;
+    }
+    case 'blimp': {
+      const h = new Graphics();
+      // Patched envelope with team panels, tail fins and a gondola.
+      for (const sd of [-1, 1]) h.poly([-r * 1.0, sd * r * 0.15, -r * 1.45, sd * r * 0.6, -r * 1.25, sd * r * 0.1], true).fill(shade(color, 0.7)).stroke({ width: 1, color: INK });
+      h.ellipse(0, 0, r * 1.3, r * 0.75).fill(0xa39a8c).stroke({ width: 1.5, color: INK });
+      h.ellipse(0, 0, r * 1.3, r * 0.3).fill({ color: color, alpha: 0.9 });
+      for (const [x, y, ww, hh] of [[-0.6, -0.6, 0.4, 0.25], [0.3, 0.35, 0.35, 0.22], [-0.2, 0.4, 0.25, 0.18]] as const) h.rect(r * x, r * y, r * ww, r * hh).fill(0x857e72).stroke({ width: 0.8, color: INK });
+      h.moveTo(-r * 1.2, 0).lineTo(r * 1.25, 0).stroke({ width: 1, color: 0x5a5248 });
+      body.addChild(h);
+      const w = new Graphics();
+      w.roundRect(-r * 0.25, -r * 0.14, r * 0.55, r * 0.28, r * 0.08).fill(0x3a3d42).stroke({ width: 1, color: INK });
+      w.circle(r * 0.1, 0, r * 0.07).fill(0xff7a1a);
+      weapon(w);
+      s.recoil = r * 0.05;
+      break;
+    }
+    case 'wisp': {
+      const h = new Graphics();
+      h.circle(0, 0, r * 0.95).stroke({ width: 1.5, color: GLOW, alpha: 0.5 });
+      h.poly([r * 0.9, 0, 0, -r * 0.62, -r * 0.7, 0, 0, r * 0.62], true).fill(PALE).stroke({ width: 1.2, color: INK });
+      h.poly([r * 0.5, 0, 0, -r * 0.3, -r * 0.35, 0, 0, r * 0.3], true).fill(color);
+      for (const sd of [-1, 1]) h.poly([-r * 0.1, sd * r * 0.55, -r * 0.6, sd * r * 0.95, -r * 0.45, sd * r * 0.45], true).fill(0xc9d2de).stroke({ width: 1, color: INK });
+      h.circle(0, 0, r * 0.14).fill(GLOW);
+      body.addChild(h);
+      const w = new Graphics();
+      w.circle(r * 0.85, 0, r * 0.1).fill(GLOW);
+      weapon(w);
+      s.recoil = r * 0.05;
+      addFlash(r * 1.0, 0, r * 0.22, GLOW);
+      break;
+    }
+    case 'seraph': {
+      const h = new Graphics();
+      // Feather-like wing plates either side of a pale body.
+      for (const sd of [-1, 1]) {
+        for (let k = 0; k < 3; k++) {
+          h.poly([r * 0.2 - k * r * 0.25, sd * r * 0.25, -r * 0.4 - k * r * 0.25, sd * (r * 1.05 - k * r * 0.12), -r * 0.55 - k * r * 0.25, sd * (r * 0.95 - k * r * 0.12), -r * 0.1 - k * r * 0.25, sd * r * 0.25], true)
+            .fill(k === 0 ? PALE : 0xc9d2de).stroke({ width: 1, color: INK });
+        }
+      }
+      h.roundRect(-r * 0.85, -r * 0.28, r * 1.6, r * 0.56, r * 0.26).fill(PALE).stroke({ width: 1.3, color: INK });
+      h.roundRect(-r * 0.6, -r * 0.14, r * 1.0, r * 0.28, r * 0.12).fill(color);
+      h.circle(r * 0.45, 0, r * 0.16).fill(GLOW);
+      body.addChild(h);
+      const w = new Graphics();
+      for (const sd of [-1, 1]) {
+        w.roundRect(r * 0.2, sd * r * 0.4 - r * 0.06, r * 0.65, r * 0.12, r * 0.05).fill(0xdfe6ee).stroke({ width: 1, color: INK });
+        w.circle(r * 0.86, sd * r * 0.4, r * 0.07).fill(GLOW);
+      }
+      weapon(w);
+      s.recoil = r * 0.1;
+      addFlash(r * 0.95, -r * 0.4, r * 0.2, GLOW);
+      break;
+    }
+    case 'arbiter': {
+      const h = new Graphics();
+      const hex: number[] = [];
+      for (let i = 0; i < 6; i++) hex.push(Math.cos((i / 6) * Math.PI * 2) * r * 1.1, Math.sin((i / 6) * Math.PI * 2) * r * 1.1);
+      h.poly(hex, true).fill(PALE).stroke({ width: 1.5, color: INK });
+      const inner: number[] = [];
+      for (let i = 0; i < 6; i++) inner.push(Math.cos((i / 6) * Math.PI * 2 + Math.PI / 6) * r * 0.7, Math.sin((i / 6) * Math.PI * 2 + Math.PI / 6) * r * 0.7);
+      h.poly(inner, true).fill(color).stroke({ width: 1, color: INK });
+      for (let i = 0; i < 6; i++) h.circle(Math.cos((i / 6) * Math.PI * 2) * r * 0.95, Math.sin((i / 6) * Math.PI * 2) * r * 0.95, r * 0.08).fill(GLOW);
+      h.circle(0, 0, r * 0.34).fill(0x2a3442).stroke({ width: 1, color: INK });
+      body.addChild(h);
+      const w = new Graphics();
+      w.poly([0, -r * 0.26, r * 0.36, 0, 0, r * 0.26, -r * 0.2, 0], true).fill(GLOW).stroke({ width: 1, color: 0x2a8fb0 });
+      weapon(w);
+      s.recoil = r * 0.08;
+      addFlash(r * 0.4, 0, r * 0.3, GLOW);
       break;
     }
   }

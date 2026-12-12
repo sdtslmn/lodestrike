@@ -4,7 +4,8 @@ import { emptySlot, lobbyProblem } from '../net/session';
 import { entityIcon } from '../render/icons';
 import { PLAYER_CSS } from '../render/shapes';
 import { terrainMiniColors } from '../render/terrain';
-import { FACTIONS, FACTION_IDS } from '../sim/defs';
+import { FACTIONS, FACTION_IDS, MODES, MODE_IDS, modeArmy } from '../sim/defs';
+import type { GameMode } from '../sim/types';
 import { MAP_IDS, MAP_TYPES, generateMap } from '../sim/map';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -22,6 +23,7 @@ export function localLobby(name: string, seed: number): LobbyState {
   return {
     seed,
     speed: 1,
+    mode: 'classic',
     map: 'random',
     slots: [emptySlot('human', 0, name), emptySlot('bot', 1), emptySlot('closed', 2), emptySlot('closed', 3)],
   };
@@ -57,7 +59,15 @@ export class LobbyUI {
     document.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) => {
       b.onclick = () => this.preset(b.dataset.preset!);
     });
-    const maps: [MapPick, string][] = [['random', 'Random'], ...MAP_IDS.map((m) => [m, MAP_TYPES[m].name] as [MapPick, string])];
+    $('lobby-mode').innerHTML = MODE_IDS.map((m) => `<button data-mode="${m}">${MODES[m].name}</button>`).join('');
+    document.querySelectorAll<HTMLButtonElement>('#lobby-mode [data-mode]').forEach((b) => {
+      b.onclick = () => this.edit((s) => {
+        s.mode = b.dataset.mode as GameMode;
+        if (s.mode === 'naval') s.map = 'islands';
+        else if (s.map === 'islands') s.map = 'random';
+      });
+    });
+    const maps: [MapPick, string][] = [['random', 'Random'], ...[...MAP_IDS, 'islands' as const].map((m) => [m, MAP_TYPES[m].name] as [MapPick, string])];
     $('lobby-map').innerHTML = maps.map(([id, name]) => `<button data-map="${id}">${name}</button>`).join('');
     document.querySelectorAll<HTMLButtonElement>('#lobby-map [data-map]').forEach((b) => {
       b.onclick = () => this.edit((s) => (s.map = b.dataset.map as MapPick));
@@ -142,7 +152,7 @@ export class LobbyUI {
     const color = PLAYER_CSS[this.you] ?? '#3d8bff';
     $('factions').innerHTML = FACTION_IDS.map((id) => {
       const f = FACTIONS[id];
-      const icons = [f.worker, ...f.army].map((u) => entityIcon(u, color, 30)).join('');
+      const icons = [f.worker, ...modeArmy(f, this.state.mode ?? 'classic')].map((u) => entityIcon(u, color, 30)).join('');
       return `<button class="fcard${mine === id ? ' on' : ''}" data-pick="${id}">
         <div class="fhead"><b>${f.name}</b><span>${f.tagline}</span></div>
         <div class="ficons">${icons}</div>
@@ -155,9 +165,18 @@ export class LobbyUI {
 
   private renderMap(): void {
     const s = this.state;
-    const pick = s.map ?? 'random';
+    const mode = s.mode ?? 'classic';
+    document.querySelectorAll<HTMLButtonElement>('#lobby-mode [data-mode]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.mode === mode);
+      b.disabled = !this.editable;
+    });
+    $('mode-desc').textContent = MODES[mode].desc;
+    const pick = mode === 'naval' ? 'islands' : s.map === 'islands' ? 'random' : (s.map ?? 'random');
     document.querySelectorAll<HTMLButtonElement>('#lobby-map [data-map]').forEach((b) => {
       b.classList.toggle('on', b.dataset.map === pick);
+      // Naval War is always fought on the Archipelago; land maps are for the other modes.
+      const naval = b.dataset.map === 'islands';
+      b.hidden = mode === 'naval' ? !naval : naval;
       b.disabled = !this.editable;
     });
     $('map-desc').textContent = pick === 'random' ? 'A random map type is picked when the game starts.' : MAP_TYPES[pick].desc;

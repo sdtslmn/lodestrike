@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 (2026-12-12)
+
+Naval War and Air War.
+
+- Two new game modes, picked in the lobby next to Classic:
+  - Naval War: each player starts on an island of the new Archipelago map and builds a fleet at a dock on the coast
+  - Air War: armies are aircraft built at an airfield, flying straight over water and rock
+- Each faction gets three ships, three aircraft, a dock and an airfield, with new art: hulls with wakes, jets, helicopters with spinning rotors, airships and Synod drones
+- Targeting rules for the new units: ships cannot hit aircraft, bombers and airships only hit the ground, melee cannot reach other layers, splash stays in its layer
+- Ships path on water and stop at the shore; aircraft fly over everything, cast shadows and are drawn above ground units
+- Docks must be built on the coast
+- A player with no units and no way to build more is eliminated, so stranded island bases cannot stall a game
+- Bots play both new modes: they keep their fleets offshore, sweep the coasts of enemy islands when they lose track of the enemy, and build mode-specific production
+- Balanced with bot round-robins over two seed sets: 53 / 45 / 52% (Directorate / Horde / Synod) in Naval War, 53 / 50 / 47% in Air War
+- New tests for the modes: rosters, island connectivity, coast placement, targeting, movement, determinism and full bot games
+
 ## 0.4.0 (2026-12-08)
 
 Riftclash: three factions, new maps, new art. The game was called Lodestrike up to 0.3.

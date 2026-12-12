@@ -1,9 +1,9 @@
 import { MAX_SUPPLY, SUB, TICK_RATE } from '../config';
-import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker, type FactionDef } from '../sim/defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker, modeProduction, type FactionDef } from '../sim/defs';
 import { dist, dist2, isqrt } from '../sim/math';
 import { Rng } from '../sim/rng';
 import { itemCost, level, researching } from '../sim/stats';
-import type { BuildingType, Command, Entity, FactionId, GameState, UnitType, UpgradeId } from '../sim/types';
+import type { BuildingType, Command, Entity, FactionId, GameMode, GameState, UnitType, UpgradeId } from '../sim/types';
 import { canPlace, entityVisibleTo, findResourceNear, isHostile } from '../sim/world';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -41,34 +41,48 @@ export const AI_CONFIGS: Record<Difficulty, AIConfig> = {
   },
 };
 
+type Mix = Partial<Record<UnitType, number>>;
+
 interface FactionPlan {
-  /** Army mix weights for Easy, and for Normal and Hard. */
-  easyMix: Partial<Record<UnitType, number>>;
-  mix: Partial<Record<UnitType, number>>;
-  /** Research order. Repeats mean the next level. */
+  /** Army mix weights per mode: Easy, and Normal or Hard. */
+  easyMix: Record<GameMode, Mix>;
+  mix: Record<GameMode, Mix>;
+  /** Research order. Repeats mean the next level. Upgrades for units the mix does not use are skipped. */
   research: UpgradeId[];
-  /** Extra production buildings over the difficulty's count. */
-  extraProduction: number;
+  /** Extra production buildings over the difficulty's count, per mode. */
+  extraProduction: Record<GameMode, number>;
 }
 
 export const FACTION_PLANS: Record<FactionId, FactionPlan> = {
   directorate: {
-    easyMix: { trooper: 3, warden: 1 },
-    mix: { trooper: 5, warden: 3, lancer: 2 },
+    easyMix: { classic: { trooper: 3, warden: 1 }, naval: { cutter: 3, monitor: 1 }, air: { interceptor: 3, gunship: 1 } },
+    mix: {
+      classic: { trooper: 5, warden: 3, lancer: 2 },
+      naval: { cutter: 4, destroyer: 3, monitor: 3 },
+      air: { interceptor: 5, gunship: 3, bomber: 2 },
+    },
     research: ['weapons', 'barrels', 'armor', 'weapons', 'cluster', 'servos', 'armor', 'weapons', 'structures', 'armor'],
-    extraProduction: 0,
+    extraProduction: { classic: 0, naval: 0, air: 0 },
   },
   horde: {
-    easyMix: { raider: 3, slinger: 1 },
-    mix: { raider: 4, slinger: 4, torcher: 2 },
+    easyMix: { classic: { raider: 3, slinger: 1 }, naval: { junkboat: 3, mortar: 1 }, air: { buzzer: 3, copter: 1 } },
+    mix: {
+      classic: { raider: 4, slinger: 4, torcher: 2 },
+      naval: { skiff: 3, junkboat: 4, mortar: 4 },
+      air: { buzzer: 4, copter: 4, blimp: 2 },
+    },
     research: ['h_weapons', 'overdrive', 'h_armor', 'slings', 'h_weapons', 'napalm', 'patchwork', 'h_armor', 'h_weapons', 'h_armor'],
-    extraProduction: 1,
+    extraProduction: { classic: 1, naval: 1, air: 1 },
   },
   synod: {
-    easyMix: { sentinel: 2, vindicator: 1 },
-    mix: { sentinel: 4, vindicator: 3, harbinger: 2 },
+    easyMix: { classic: { sentinel: 2, vindicator: 1 }, naval: { skimmer: 2, leviathan: 1 }, air: { wisp: 2, seraph: 1 } },
+    mix: {
+      classic: { sentinel: 4, vindicator: 3, harbinger: 2 },
+      naval: { skimmer: 4, tidewall: 2, leviathan: 3 },
+      air: { wisp: 5, seraph: 2, arbiter: 1 },
+    },
     research: ['s_weapons', 's_shields', 'phase', 's_armor', 'lens', 's_weapons', 'recharge', 's_armor', 's_shields', 's_weapons', 's_armor'],
-    extraProduction: 0,
+    extraProduction: { classic: 0, naval: 0, air: 1 },
   },
 };
 
@@ -91,6 +105,9 @@ export class AIController {
   private cfg: AIConfig;
   private plan: FactionPlan | null = null;
   private fac: FactionDef | null = null;
+  private mode: GameMode = 'classic';
+  /** The building that trains this bot's army in the current mode. */
+  private prod: BuildingType = 'garrison';
   private rng: Rng;
   private waves = 0;
   private waveSize: number;
@@ -114,7 +131,12 @@ export class AIController {
     const cmds: Command[] = [];
     const me = state.players[this.player]!;
     const fac = (this.fac ??= FACTIONS[me.faction]);
-    const plan = (this.plan ??= FACTION_PLANS[me.faction]);
+    if (!this.plan) {
+      this.plan = FACTION_PLANS[me.faction];
+      this.mode = state.mode;
+      this.prod = modeProduction(fac, state.mode);
+    }
+    const plan = this.plan;
     const intel = this.gather(state);
     if (intel.buildings.length === 0) return cmds;
     let budget = me.ore;
@@ -147,7 +169,7 @@ export class AIController {
     }
 
     // ---- supply
-    const prodBuilt = intel.buildings.filter((b) => b.type === fac.production && b.built).length;
+    const prodBuilt = intel.buildings.filter((b) => b.type === this.prod && b.built).length;
     const supplyPending = intel.pending[fac.supply] ?? 0;
     const supplyDef = BUILDINGS[fac.supply];
     if (me.supplyCap < MAX_SUPPLY && supplyPending === 0 && me.supplyCap - me.supplyUsed <= this.cfg.supplyBuffer + 2 * prodBuilt) {
@@ -155,16 +177,16 @@ export class AIController {
     }
 
     // ---- production buildings
-    const prodDef = BUILDINGS[fac.production];
-    const prodTarget = this.cfg.production + (this.difficulty === 'easy' ? 0 : plan.extraProduction);
-    const prods = (intel.count[fac.production] ?? 0) + (intel.pending[fac.production] ?? 0);
+    const prodDef = BUILDINGS[this.prod];
+    const prodTarget = this.cfg.production + (this.difficulty === 'easy' ? 0 : plan.extraProduction[this.mode]);
+    const prods = (intel.count[this.prod] ?? 0) + (intel.pending[this.prod] ?? 0);
     if (
       prods < prodTarget &&
-      (intel.pending[fac.production] ?? 0) === 0 &&
+      (intel.pending[this.prod] ?? 0) === 0 &&
       intel.workers.length >= 9 + 3 * Math.min(prods, 2) &&
       budget >= prodDef.cost
     ) {
-      if (this.tryBuild(state, intel, main, fac.production, cmds)) budget -= prodDef.cost;
+      if (this.tryBuild(state, intel, main, this.prod, cmds)) budget -= prodDef.cost;
     }
 
     // ---- static defense
@@ -180,6 +202,7 @@ export class AIController {
     const expandTime = this.cfg.expandAt + Math.max(0, builtMains - 1) * 5 * MIN;
     let reserve = 0;
     if (
+      state.expansions.length > 0 &&
       state.tick >= expandTime &&
       builtMains < 3 &&
       (intel.pending[fac.main] ?? 0) === 0 &&
@@ -199,8 +222,8 @@ export class AIController {
     }
 
     // ---- more production when ore piles up
-    if (this.difficulty !== 'easy' && budget > 600 && prods < prodTarget + 3 && (intel.pending[fac.production] ?? 0) === 0) {
-      if (this.tryBuild(state, intel, main, fac.production, cmds)) budget -= prodDef.cost;
+    if (this.difficulty !== 'easy' && budget > 600 && prods < prodTarget + 3 && (intel.pending[this.prod] ?? 0) === 0) {
+      if (this.tryBuild(state, intel, main, this.prod, cmds)) budget -= prodDef.cost;
     }
 
     // ---- upgrades
@@ -215,7 +238,7 @@ export class AIController {
       if (!g.built || g.prod.length >= 2) continue;
       const trains = BUILDINGS[g.type as BuildingType].trains;
       let choice: UnitType | null = null;
-      if (g.type === fac.production) choice = this.pickUnit(armyCount, trains);
+      if (g.type === this.prod) choice = this.pickUnit(armyCount, trains);
       else if (BUILDINGS[g.type as BuildingType].main && intel.workers.length >= workerGoal && budget >= 200) {
         // Horde Warrens chip in with Raiders once the economy is saturated.
         choice = trains.find((t) => !UNITS[t].worker && (mix[t] ?? 0) > 0) ?? null;
@@ -235,7 +258,7 @@ export class AIController {
   }
 
   private mix(): Partial<Record<UnitType, number>> {
-    return this.difficulty === 'easy' ? this.plan!.easyMix : this.plan!.mix;
+    return this.difficulty === 'easy' ? this.plan!.easyMix[this.mode] : this.plan!.mix[this.mode];
   }
 
   /** Build the tech building when it is time, research in the faction's order, and the carry upgrade at the main. Returns the budget left. */
@@ -389,6 +412,14 @@ export class AIController {
   /** Spiral out from a point on the far side of the core from its ore line (or from a Conduit, for powered Synod structures). */
   private findSpot(state: GameState, main: Entity, type: BuildingType): { tx: number; ty: number } | null {
     const def = BUILDINGS[type];
+    if (this.mode === 'naval' && (def.damage > 0 || def.shore) && !def.needsPower) {
+      // Naval War: docks and defenses go on the coast that faces the sea lanes.
+      const sea = this.offshore(state, main);
+      const k = def.shore ? 0 : 3;
+      const x = sea.x + Math.trunc(((main.x - sea.x) * k) / 8);
+      const y = sea.y + Math.trunc(((main.y - sea.y) * k) / 8);
+      return this.spiral(state, Math.floor(x / SUB), Math.floor(y / SUB), type, 12);
+    }
     if (def.needsPower) {
       const conduits = [...state.entities.values()]
         .filter((e) => !e.dead && e.owner === this.player && e.built && BUILDINGS[e.type as BuildingType]?.power > 0)
@@ -527,8 +558,14 @@ export class AIController {
     const vx = mcx - main.x;
     const vy = mcy - main.y;
     const len = isqrt(vx * vx + vy * vy) || 1;
-    const rallyX = main.x + Math.trunc((vx * 7 * SUB) / len);
-    const rallyY = main.y + Math.trunc((vy * 7 * SUB) / len);
+    let rallyX = main.x + Math.trunc((vx * 7 * SUB) / len);
+    let rallyY = main.y + Math.trunc((vy * 7 * SUB) / len);
+    if (this.mode === 'naval') {
+      // The fleet waits offshore: walk out toward the middle until we reach open water.
+      const sea = this.offshore(state, main);
+      rallyX = sea.x;
+      rallyY = sea.y;
+    }
 
     const home: Entity[] = [];
     const field: Entity[] = [];
@@ -559,13 +596,74 @@ export class AIController {
     // Field units that finished their sweep move on to the next target.
     const idleField = intel.army.filter((u) => !u.order && !u.target && dist(u.x, u.y, main.x, main.y) > 20 * SUB);
     if (idleField.length) {
-      const t = this.attackTarget(state, idleField[0]!);
+      // A fleet sitting off a coast with nothing in reach tries another known target instead of waiting forever.
+      const lead = idleField[0]!;
+      if (this.mode === 'naval' && dist(lead.x, lead.y, this.idleX, this.idleY) < 4 * SUB) this.idleFor++;
+      else this.idleFor = 0;
+      this.idleX = lead.x;
+      this.idleY = lead.y;
+      const t = this.idleFor >= 3 ? this.anyKnown(state) ?? this.attackTarget(state, lead) : this.attackTarget(state, lead);
+      if (this.idleFor >= 3) this.idleFor = 0;
       cmds.push({ t: 'attackMove', player: this.player, ids: idleField.map((u) => u.id), x: t.x, y: t.y });
     }
 
     // Idle home units gather at the rally point.
     const loiter = home.filter((u) => !u.order && !u.target && dist(u.x, u.y, rallyX, rallyY) > 4 * SUB).map((u) => u.id);
     if (loiter.length) cmds.push({ t: 'move', player: this.player, ids: loiter, x: rallyX, y: rallyY });
+  }
+
+  private seaPoint: { x: number; y: number } | null = null;
+  private idleX = 0;
+  private idleY = 0;
+  private idleFor = 0;
+  private sweepIdx = 0;
+
+  /** A random remembered enemy position, or else a point on the way round an enemy island. */
+  private anyKnown(state: GameState): { x: number; y: number } | null {
+    const all = [...this.known.values()];
+    if (all.length) return all[this.rng.int(all.length)]!;
+    const sweep = this.sweepPoints(state);
+    return sweep.length ? sweep[this.rng.int(sweep.length)]! : null;
+  }
+
+  /** Naval War: eight points at sea around each enemy island, so a fleet can circle it and find everything on the coast. */
+  private sweepPoints(state: GameState): { x: number; y: number }[] {
+    const out: { x: number; y: number }[] = [];
+    const max = state.map.w * SUB - SUB;
+    const dirs = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const;
+    for (const p of this.enemies(state)) {
+      for (const [dx, dy] of dirs) {
+        const k = dx && dy ? 11 : 15;
+        out.push({
+          x: Math.max(SUB, Math.min(max, p.startX + dx * k * SUB)),
+          y: Math.max(SUB, Math.min(max, p.startY + dy * k * SUB)),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** First open water two tiles out from the coast, on the line from the main toward the map center. */
+  private offshore(state: GameState, main: Entity): { x: number; y: number } {
+    if (this.seaPoint) return this.seaPoint;
+    const mcx = (state.map.w * SUB) / 2;
+    const mcy = (state.map.h * SUB) / 2;
+    const vx = mcx - main.x;
+    const vy = mcy - main.y;
+    const len = isqrt(vx * vx + vy * vy) || 1;
+    let water = -1;
+    for (let k = 1; k < 60; k++) {
+      const x = main.x + Math.trunc((vx * k * SUB) / len);
+      const y = main.y + Math.trunc((vy * k * SUB) / len);
+      const tx = Math.floor(x / SUB);
+      const ty = Math.floor(y / SUB);
+      if (tx < 0 || ty < 0 || tx >= state.map.w || ty >= state.map.h) break;
+      if (state.map.swim[ty * state.map.w + tx]) {
+        if (water < 0) water = k;
+        if (k >= water + 2) return (this.seaPoint = { x, y });
+      }
+    }
+    return (this.seaPoint = { x: mcx, y: mcy });
   }
 
   private attackTarget(state: GameState, from: Entity): { x: number; y: number } {
@@ -579,11 +677,19 @@ export class AIController {
       }
     }
     if (best) return best;
+    if (this.mode === 'naval') {
+      // Nothing known at sea: sail round the enemy islands point by point.
+      const sweep = this.sweepPoints(state);
+      if (sweep.length) {
+        this.sweepIdx = (this.sweepIdx + 1) % sweep.length;
+        return sweep[this.sweepIdx]!;
+      }
+    }
     // Nothing known: head for the closest enemy start location first, then sweep expansion spots.
     const starts = this.enemies(state)
       .map((p) => ({ x: p.startX, y: p.startY }))
       .sort((a, b) => dist2(a.x, a.y, from.x, from.y) - dist2(b.x, b.y, from.x, from.y));
-    const spots = [...starts, ...state.expansions.map((s) => ({ x: (s.tx + 2) * SUB, y: (s.ty + 1) * SUB }))];
+    const spots = [...starts, ...(this.mode === 'naval' ? this.sweepPoints(state) : state.expansions.map((s) => ({ x: (s.tx + 2) * SUB, y: (s.ty + 1) * SUB })))];
     if (!spots.length) return { x: from.x, y: from.y };
     const first = spots[0]!;
     if (this.scoutIdx === 0 && dist(from.x, from.y, first.x, first.y) >= 6 * SUB) return first;

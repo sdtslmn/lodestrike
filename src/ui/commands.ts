@@ -1,7 +1,7 @@
 import type { Game } from '../game';
 import { entityIcon } from '../render/icons';
 import { actionIconSvg, upgradeIconSvg } from '../render/shapes';
-import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker } from '../sim/defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADES, isWorker, modeBuilds, requirementFor, upgradeInMode } from '../sim/defs';
 import { hasBuilt } from '../sim/orders';
 import { itemCost, level, researching } from '../sim/stats';
 import type { BuildingType, Entity, UnitType } from '../sim/types';
@@ -69,12 +69,13 @@ export function getCommands(game: Game): CmdButton[] {
           enabled: true, active: view.mode?.k === 'target' && view.mode.cmd === 'repair', run: () => (view.mode = { k: 'target', cmd: 'repair' }) });
       }
       const how = fac.build === 'stay' ? ' The Rig stays until it is done.' : fac.build === 'consume' ? ' The Crawler turns into it.' : ' Builds itself.';
-      fac.builds.forEach((b: BuildingType, i) => {
+      modeBuilds(fac, game.state.mode).forEach((b: BuildingType, i) => {
         const def = BUILDINGS[b];
-        const reqOk = !def.requires || hasBuilt(game.state, p, def.requires);
+        const req = requirementFor(b, game.state.mode);
+        const reqOk = !req || hasBuilt(game.state, p, req);
         btns.push({
           key: SLOT_KEYS[i]!, label: def.name, icon: entityIcon(b, color), cost: def.cost,
-          tip: `${def.desc}${how}${reqOk ? '' : ` Requires a ${BUILDINGS[def.requires!].name}.`}`,
+          tip: `${def.desc}${how}${reqOk ? '' : ` Requires a ${BUILDINGS[req!].name}.`}`,
           enabled: reqOk && me.ore >= def.cost,
           active: view.mode?.k === 'build' && view.mode.b === b,
           run: () => {
@@ -109,7 +110,7 @@ export function getCommands(game: Game): CmdButton[] {
       },
     });
   }
-  for (const id of def.researches) {
+  for (const id of def.researches.filter((u) => upgradeInMode(u, game.state.mode))) {
     const up = UPGRADES[id];
     const lv = level(game.state, p, id);
     const maxed = lv >= up.levels;

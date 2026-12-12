@@ -5,7 +5,7 @@ import { Input } from './input/input';
 import type { MatchConfig } from './match';
 import { ClientSession, HostSession, configFromLobby, normalizeCode, type LobbyState, type MatchLink } from './net/session';
 import { Renderer } from './render/renderer';
-import { BUILDINGS, FACTIONS } from './sim/defs';
+import { BUILDINGS, FACTIONS, MODES, modeProduction } from './sim/defs';
 import { MAP_TYPES } from './sim/map';
 import { PLAYER_CSS } from './render/shapes';
 import type { BuildingType, UnitType } from './sim/types';
@@ -84,7 +84,9 @@ async function boot(): Promise<void> {
     hideChat();
     document.body.classList.add('playing');
     const fac = FACTIONS[me.faction];
-    hud.message(`You lead the ${fac.name} on ${MAP_TYPES[game.state.mapType].name}. Mine ore, build a ${BUILDINGS[fac.production].name}, and destroy every enemy structure.`);
+    const mode = game.state.mode;
+    const where = mode === 'classic' ? MAP_TYPES[game.state.mapType].name : `${MODES[mode].name} on ${MAP_TYPES[game.state.mapType].name}`;
+    hud.message(`You lead the ${fac.name} in ${where}. Mine ore, build a ${BUILDINGS[modeProduction(fac, mode)].name}, and destroy every enemy structure.`);
     if (config.online) hud.message('Press Enter to chat.');
   };
 

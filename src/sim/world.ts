@@ -1,11 +1,11 @@
 import { MAX_SUPPLY, START_ORE, START_WORKERS, SUB } from '../config';
-import { BUILDINGS, FACTIONS, UNITS, UPGRADE_IDS, isBuildingType, isUnitType } from './defs';
+import { BUILDINGS, FACTIONS, UNITS, UPGRADE_IDS, domainOf, isBuildingType, isUnitType } from './defs';
 import { generateMap } from './map';
 import { dist2, rectDist } from './math';
 import { Pathfinder } from './pathfinding';
 import { rngNext } from './rng';
 import { SpatialGrid } from './spatial';
-import type { BuildingType, Entity, EntityType, FactionId, GameState, Kind, MapType, PlayerState, UnitType, UpgradeId } from './types';
+import type { BuildingType, Domain, Entity, EntityType, FactionId, GameMode, GameState, Kind, MapType, PlayerState, UnitType, UpgradeId } from './types';
 import { NEUTRAL } from './types';
 import { updateFog } from './fog';
 
@@ -84,26 +84,29 @@ export function tileAt(v: number): number {
   return Math.floor(v / SUB);
 }
 
-export function passableTile(state: GameState, tx: number, ty: number): boolean {
+/** Can a unit of this domain stand on the tile? Ships need open water; planes go anywhere on the map. */
+export function passableTile(state: GameState, tx: number, ty: number, domain: Domain = 'ground'): boolean {
   const { w, h } = state.map;
   if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
   const i = ty * w + tx;
+  if (domain === 'water') return state.map.swim[i] === 1;
+  if (domain === 'air') return true;
   return state.map.walk[i] === 1 && state.occ[i] === 0;
 }
 
-export function passableAt(state: GameState, x: number, y: number): boolean {
-  return passableTile(state, tileAt(x), tileAt(y));
+export function passableAt(state: GameState, x: number, y: number, domain: Domain = 'ground'): boolean {
+  return passableTile(state, tileAt(x), tileAt(y), domain);
 }
 
 /** Nearest passable tile to (tx,ty) within maxR rings, or null. */
-export function nearestPassable(state: GameState, tx: number, ty: number, maxR: number): { tx: number; ty: number } | null {
+export function nearestPassable(state: GameState, tx: number, ty: number, maxR: number, domain: Domain = 'ground'): { tx: number; ty: number } | null {
   for (let r = 0; r <= maxR; r++) {
     let best: { tx: number; ty: number } | null = null;
     let bestD = Infinity;
     for (let y = ty - r; y <= ty + r; y++) {
       for (let x = tx - r; x <= tx + r; x++) {
         if (Math.max(Math.abs(x - tx), Math.abs(y - ty)) !== r) continue;
-        if (!passableTile(state, x, y)) continue;
+        if (!passableTile(state, x, y, domain)) continue;
         const d = (x - tx) * (x - tx) + (y - ty) * (y - ty);
         if (d < bestD) {
           bestD = d;
@@ -116,16 +119,20 @@ export function nearestPassable(state: GameState, tx: number, ty: number, maxR: 
   return null;
 }
 
-/** Passable tile center next to a rect footprint, closest to (fx,fy). */
-export function approachRect(state: GameState, tx: number, ty: number, w: number, h: number, fx: number, fy: number): { x: number; y: number } {
-  for (let ring = 1; ring <= 3; ring++) {
+/** Passable tile center next to a rect footprint, closest to (fx,fy). Ships look further out for water; planes fly to the middle. */
+export function approachRect(
+  state: GameState, tx: number, ty: number, w: number, h: number, fx: number, fy: number, domain: Domain = 'ground',
+): { x: number; y: number } {
+  if (domain === 'air') return { x: (tx + w / 2) * SUB, y: (ty + h / 2) * SUB };
+  const rings = domain === 'water' ? 14 : 3;
+  for (let ring = 1; ring <= rings; ring++) {
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (let y = ty - ring; y < ty + h + ring; y++) {
       for (let x = tx - ring; x < tx + w + ring; x++) {
         const inside = x >= tx - ring + 1 && x < tx + w + ring - 1 && y >= ty - ring + 1 && y < ty + h + ring - 1;
         if (inside) continue;
-        if (!passableTile(state, x, y)) continue;
+        if (!passableTile(state, x, y, domain)) continue;
         const cx = x * SUB + SUB / 2;
         const cy = y * SUB + SUB / 2;
         // Diagonal corner tiles are a last resort: they sit just outside interaction range.
@@ -142,14 +149,26 @@ export function approachRect(state: GameState, tx: number, ty: number, w: number
   return { x: (tx + w / 2) * SUB, y: (ty + h / 2) * SUB };
 }
 
-export function approachPoint(state: GameState, target: Entity, fx: number, fy: number): { x: number; y: number } {
+export function approachPoint(state: GameState, target: Entity, fx: number, fy: number, domain: Domain = 'ground'): { x: number; y: number } {
   if (target.kind === 'unit') return { x: target.x, y: target.y };
-  return approachRect(state, target.tx, target.ty, target.w, target.h, fx, fy);
+  return approachRect(state, target.tx, target.ty, target.w, target.h, fx, fy, domain);
 }
 
-/** A spawn point next to a building, closest to (towardX, towardY). */
-export function spawnPoint(state: GameState, b: Entity, towardX: number, towardY: number): { x: number; y: number } {
-  return approachRect(state, b.tx, b.ty, b.w, b.h, towardX, towardY);
+/** A spawn point next to a building, closest to (towardX, towardY). Docks launch ships onto the water. */
+export function spawnPoint(state: GameState, b: Entity, towardX: number, towardY: number, domain: Domain = 'ground'): { x: number; y: number } {
+  return approachRect(state, b.tx, b.ty, b.w, b.h, towardX, towardY, domain === 'water' ? 'water' : 'ground');
+}
+
+/** Number of open-water tiles touching a footprint (docks need some). */
+export function shoreTiles(state: GameState, tx: number, ty: number, w: number, h: number): number {
+  let n = 0;
+  for (let y = ty - 1; y <= ty + h; y++) {
+    for (let x = tx - 1; x <= tx + w; x++) {
+      if (x >= tx && x < tx + w && y >= ty && y < ty + h) continue;
+      if (passableTile(state, x, y, 'water')) n++;
+    }
+  }
+  return n;
 }
 
 export function teamOf(state: GameState, player: number): number {
@@ -213,7 +232,8 @@ export function canPlace(state: GameState, player: number, type: BuildingType, t
   const x0 = tx * SUB, y0 = ty * SUB, x1 = (tx + def.w) * SUB, y1 = (ty + def.h) * SUB;
   for (const e of state.entities.values()) {
     if (e.dead) continue;
-    if (e.kind === 'unit' && e.owner !== player && e.x > x0 - e.r && e.x < x1 + e.r && e.y > y0 - e.r && e.y < y1 + e.r) {
+    if (e.kind === 'unit' && e.owner !== player && domainOf(e.type) === 'ground'
+      && e.x > x0 - e.r && e.x < x1 + e.r && e.y > y0 - e.r && e.y < y1 + e.r) {
       return { ok: false, reason: 'Enemy units in the way' };
     }
     if (def.main && e.kind === 'resource') {
@@ -224,6 +244,7 @@ export function canPlace(state: GameState, player: number, type: BuildingType, t
   if (def.needsPower && !powered(state, player, x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2)) {
     return { ok: false, reason: 'Needs a Conduit power field' };
   }
+  if (def.shore && shoreTiles(state, tx, ty, def.w, def.h) < 3) return { ok: false, reason: 'Must be built on the coast' };
   return { ok: true, reason: '' };
 }
 
@@ -344,6 +365,7 @@ export interface GameOptions {
   /** Faction of each player. Defaults to Directorate. */
   factions?: FactionId[];
   map?: MapType;
+  mode?: GameMode;
 }
 
 /** Corner indices: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right. */
@@ -380,13 +402,15 @@ function assignCorners(teams: number[], h: { rng: number }): number[] {
 
 export function createGame(opts: GameOptions): GameState {
   const teams = opts.teams && opts.teams.length >= 2 ? opts.teams.slice(0, 4) : [0, 1];
-  const mapType = opts.map ?? 'frontier';
+  const mode = opts.mode ?? 'classic';
+  const mapType: MapType = mode === 'naval' ? 'islands' : opts.map === 'islands' ? 'frontier' : (opts.map ?? 'frontier');
   const factionOfPlayer = (p: number): FactionId => opts.factions?.[p] ?? 'directorate';
   const gen = generateMap(opts.seed, teams.length, mapType);
   const { w, h } = gen.map;
   const state: GameState = {
     tick: 0,
     seed: opts.seed,
+    mode,
     mapType,
     rng: opts.seed | 0,
     map: gen.map,

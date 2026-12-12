@@ -1,5 +1,5 @@
 import { SUB } from '../config';
-import { BUILDINGS, FACTIONS, MEDIC_RANGE, REGEN_DELAY, REGEN_EVERY, UNITS, UPGRADES, isUpgrade } from './defs';
+import { BUILDINGS, FACTIONS, MEDIC_RANGE, REGEN_DELAY, REGEN_EVERY, UNITS, UPGRADES, isUpgrade, modeProduction } from './defs';
 import { gap } from './math';
 import { acquire, damage, issueOrder, validTarget } from './orders';
 import { itemTime, regenEvery, shieldDelay, shieldEvery, turretRange } from './stats';
@@ -31,7 +31,7 @@ export function updateBuilding(state: GameState, e: Entity): void {
     e.prodTime++;
     if (e.prodTime >= itemTime(state, e.owner, ut)) {
       const toward = e.hasRally ? { x: e.rallyX, y: e.rallyY } : { x: e.x, y: e.y + 8 * SUB };
-      const p = spawnPoint(state, e, toward.x, toward.y);
+      const p = spawnPoint(state, e, toward.x, toward.y, UNITS[ut].domain);
       const u = addUnit(state, ut, e.owner, p.x, p.y);
       state.players[e.owner]!.stats.unitsTrained++;
       state.events.push({ k: 'done', player: e.owner, id: u.id, type: ut });
@@ -78,7 +78,7 @@ export function updateVitals(state: GameState): void {
   for (const e of state.entities.values()) {
     if (e.dead || e.kind !== 'building' || !e.built || e.owner < 0) continue;
     const f = FACTIONS[players[e.owner]!.faction];
-    if (f.medics && (e.type === f.main || e.type === f.production)) clinics.push(e);
+    if (f.medics && (e.type === f.main || e.type === modeProduction(f, state.mode))) clinics.push(e);
   }
   for (const e of state.entities.values()) {
     if (e.dead || e.owner < 0 || (e.kind === 'building' && !e.built)) continue;

@@ -3,19 +3,20 @@ import { AIController } from '../src/ai/ai';
 import { FACTION_IDS, UNITS } from '../src/sim/defs';
 import { MAP_IDS } from '../src/sim/map';
 import { step } from '../src/sim/step';
-import type { FactionId, MapType } from '../src/sim/types';
+import type { FactionId, GameMode, MapType } from '../src/sim/types';
 import { createGame } from '../src/sim/world';
 
 const seeds = Number(process.argv[2] ?? 4);
 const minutes = Number(process.argv[3] ?? 25);
 const only = process.argv[4];
+const mode = (process.env.MODE ?? 'classic') as GameMode;
 const wins: Record<string, number> = {};
 const games: Record<string, number> = {};
 const times: number[] = [];
 let draws = 0;
 
 function play(seed: number, f: [FactionId, FactionId], map: MapType) {
-  const state = createGame({ seed, factions: f, map });
+  const state = createGame({ seed, factions: f, map, mode });
   const bots = [0, 1].map((p) => new AIController(p, 'hard', seed));
   const limit = minutes * 60 * 20;
   while (state.winner === -1 && state.tick < limit) step(state, bots.flatMap((b) => b.update(state)));
